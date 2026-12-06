@@ -122,7 +122,8 @@ option(SLIC3R_GUI               "Compile Snapmaker_Orca with GUI components (Ope
 # The Design/CAD tab is compiled in, as in mainline, and stays hidden at run time until the
 # AppConfig key enable_cad_feature is switched on in the Preferences (it is seeded false).
 # -DSLIC3R_CAD=0 compiles the tab out; deps/CMakeLists.txt carries a matching option.
-option(SLIC3R_CAD               "Compile Snapmaker_Orca with the parametric Design/CAD tab (needs OCCT ModelingAlgorithms)" 1)
+option(SLIC3R_OPENVDB           "Compile Snapmaker Orca with OpenVDB (used only by SLA hollowing)" 0)
+option(SLIC3R_CAD               "Compile Snapmaker Orca with the parametric Design/CAD tab (needs OCCT's TKFillet, TKOffset and TKBool)" 1)
 option(SLIC3R_FHS               "Assume Snapmaker_Orca is to be installed in a FHS directory structure" 0)
 option(SLIC3R_PROFILE           "Compile Snapmaker_Orca with an invasive Shiny profiler" 0)
 option(SLIC3R_PCH               "Use precompiled headers" 1)
@@ -150,6 +151,7 @@ option(SLIC3R_SENTRY            "Enable Sentry crash reporting SDK" ${SLIC3R_SEN
 option(SLIC3R_SNAPLOG "Compile the SnapLog upload (runtime consent still required)" ${SLIC3R_SENTRY_DEFAULT})
 set(SNAP_LOG_HMAC_SECRET "c25hcG1ha2VyLU9yY2E" CACHE STRING
     "Public SnapLog gateway signing key (not a user credential); empty disables the anonymous upload path")
+option(SLIC3R_GLIBCXX_ASSERTIONS "Enable libstdc++'s lightweight checks (_GLIBCXX_ASSERTIONS)" 0)
 
 # Python stubgen module
 option(ORCA_BUILD_PYTHON_STUBGEN_MODULE "Build importable Python module for pybind11-stubgen" ON)
@@ -401,6 +403,11 @@ if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL Clang)
 
     # clang-cl can interpret SYSTEM header paths if -imsvc is used
     set(CMAKE_INCLUDE_SYSTEM_FLAG_CXX "-imsvc")
+
+    # Thin archives reference the objects instead of copying them; only lld-link reads them.
+    if (NOT CMAKE_GENERATOR MATCHES "Visual Studio" AND CMAKE_AR MATCHES "llvm-lib" AND CMAKE_LINKER MATCHES "lld-link")
+        string(APPEND CMAKE_STATIC_LINKER_FLAGS " /llvmlibthin")
+    endif ()
 else ()
     set(IS_CLANG_CL FALSE)
 endif ()
@@ -710,6 +717,14 @@ endif()
 # Sanitizers (ASan / UBSan), both opt-in and OFF by default.
 include(cmake/sanitizers.cmake)
 
+if (SLIC3R_GLIBCXX_ASSERTIONS)
+    # libstdc++'s lightweight checks: operator[] past the end, front() or
+    # back() on an empty container and the like abort with a message instead
+    # of reading out of range. No class changes layout, so prebuilt deps link
+    # as they are. A no-op with libc++ and the MSVC STL.
+    add_compile_definitions(_GLIBCXX_ASSERTIONS)
+endif ()
+
 # Coverage instrumentation (gcov / lcov), opt-in and OFF by default: the file returns at once
 # unless ENABLE_COVERAGE is set, so no flag of a normal build changes.
 include(cmake/coverage.cmake)
@@ -908,6 +923,12 @@ if (SLIC3R_GUI)
     endif()
 
     find_package(LibDataChannel CONFIG REQUIRED)
+
+    # Header-only MQTT protocol layer used by OrcaMqttConnection.
+    find_path(ASYNC_MQTT_INCLUDE_DIR async_mqtt/protocol/rv_connection.hpp)
+    if (NOT ASYNC_MQTT_INCLUDE_DIR)
+        message(FATAL_ERROR "async_mqtt not found; build the dependencies (the dep_AsyncMqtt target).")
+    endif()
 endif()
 
 
@@ -954,6 +975,12 @@ if (NOT WIN32)
     #target_link_libraries(libcurl INTERFACE Libssh2::libssh2)
 else()
     target_link_libraries(libcurl INTERFACE crypt32)
+endif()
+if (APPLE)
+    # libcurl's macOS start-up calls SCDynamicStoreCopyProxies. curl's own
+    # CMake package links the framework, but our FindCURL module builds
+    # CURL::libcurl from the static archive alone.
+    target_link_libraries(libcurl INTERFACE "-framework SystemConfiguration")
 endif()
 
 if (SLIC3R_STATIC AND NOT SLIC3R_STATIC_EXCLUDE_CURL)
@@ -1128,19 +1155,24 @@ target_compile_definitions(pybind11_embed INTERFACE PYBIND11_SIMPLE_GIL_MANAGEME
 add_library(pybind11::embed ALIAS pybind11_embed)
 
 
-if(SLIC3R_STATIC)
-    set(OPENVDB_USE_STATIC_LIBS ON)
-    set(USE_BLOSC TRUE)
-endif ()
+if (SLIC3R_OPENVDB)
+    if(SLIC3R_STATIC)
+        set(OPENVDB_USE_STATIC_LIBS ON)
+        set(USE_BLOSC TRUE)
+    endif ()
 
-find_package(OpenVDB 5.0 COMPONENTS openvdb)
-if(OpenVDB_FOUND)
-    slic3r_remap_configs(IlmBase::Half RelWithDebInfo Release)
-    slic3r_remap_configs(Blosc::blosc RelWithDebInfo Release)
+    find_package(OpenVDB 5.0 COMPONENTS openvdb)
+    if(OpenVDB_FOUND)
+        slic3r_remap_configs(IlmBase::Half RelWithDebInfo Release)
+        slic3r_remap_configs(Blosc::blosc RelWithDebInfo Release)
+    else ()
+        message(FATAL_ERROR "OpenVDB could not be found with the bundled find module. "
+                       "You can try to specify the find module location of your "
+                       "OpenVDB installation with the OPENVDB_FIND_MODULE_PATH cache variable, "
+                       "or configure with -DSLIC3R_OPENVDB=OFF to build without SLA hollowing.")
+    endif ()
 else ()
-    message(FATAL_ERROR "OpenVDB could not be found with the bundled find module. "
-                   "You can try to specify the find module location of your "
-                   "OpenVDB installation with the OPENVDB_FIND_MODULE_PATH cache variable.")
+    message(STATUS "SLIC3R_OPENVDB is OFF: building without OpenVDB (SLA hollowing disabled).")
 endif ()
 
 find_path(SPNAV_INCLUDE_DIR spnav.h)
@@ -1378,7 +1410,8 @@ if(BUILD_TESTS)
     if(NOT TARGET tests)
         add_custom_target(tests)
     endif()
-    foreach(_t IN ITEMS libnest2d_tests libslic3r_tests slic3rutils_tests fff_print_tests sla_print_tests filament_group_tests)
+    foreach(_t IN ITEMS libnest2d_tests libslic3r_tests automation_tests slic3rutils_tests
+                        fff_print_tests sla_print_tests filament_group_tests)
         if(TARGET ${_t})
             add_dependencies(tests ${_t})
         endif()

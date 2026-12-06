@@ -118,7 +118,7 @@ test("Read-only favorites remain selectable and late documents cannot initialize
 
 test("Document strings translate palette names and editor errors while retaining RAL codes and numeric labels", options, async t => {
   const source = readFileSync(resolve(__dirname, "../../../../src/slic3r/GUI/ColorPickerDialog.cpp"), "utf8");
-  const keys = [...source.matchAll(/_u8L\("([^"\n]+)"\)/g)].map(match => match[1]);
+  const keys = [...source.matchAll(/_u8L(?:_CONTEXT)?\("([^"\n]+)"(?:,\s*"[^"\n]+")?\)/g)].map(match => match[1]);
   const strings = Object.fromEntries(keys.map(key => [key, "Translated: " + key]));
   const {page, ready, send} = await open(t, strings); await send({...init(ready, true, true), options: {allow_gradient: true, allow_alpha: true, max_gradient_colors: 7}, preserve_multi_color: true});
   assert.equal(await page.title(), strings["Color Picker"]);
@@ -221,8 +221,10 @@ test("Global control colors follow the system while host semantic colors follow 
       assert.equal(result.unselected, result.mutedForeground, `${theme} app / ${system} system ${id} unselected text stays muted`);
       assert.equal(result.unselected, system === "light" ? "rgb(54, 54, 54)" : "rgb(178, 179, 181)");
       const selected = await page.evaluate(() => ColorPickerDialog.exportSelection());
-      assert.equal(selected.type, checked ? "gradient" : "solid");
-      if (checked) assert.deepEqual(selected, initial.selection, "returning to gradient keeps ordered endpoint byte alpha");
+      assert.deepEqual(selected, {
+        type: checked ? "gradient" : "coextruded",
+        colors: initial.selection.colors,
+      }, "switching modes keeps color order and byte alpha");
     }
   }
 });
@@ -233,7 +235,7 @@ test("Sidebar resizes from a compact viewport and shrinks after every collapse",
   await send({...init(ready, true, true), ui: {sidebar_open: false, palette: "basic"}});
   const selection = await page.evaluate(() => ColorPickerDialog.exportSelection());
   for (const [index, sidebarOpen] of [false, true, false, true, false].entries()) {
-    const width = sidebarOpen ? 510 : 340;
+    const width = sidebarOpen ? 520 : 350;
     await page.waitForFunction(expected => messages.filter(message => message.command === "resize").at(-1)?.width === expected, width);
     const size = await page.evaluate(() => messages.filter(message => message.command === "resize").at(-1));
     assert.equal(size.height, 380);
@@ -342,4 +344,38 @@ test("The eyedropper stays hidden without a native sampler, even where the WebVi
   assert.equal(await page.locator("#eyedropperBtn").isVisible(), false);
   await page.locator("#eyedropperBtn").evaluate(element => element.click());
   assert.equal(await count(page, "sample_screen"), 0);
+});
+
+test("Solid adds co-extruded color blocks only where the caller allows multi-color selections", options, async t => {
+  for (const coextruded of [false, true]) {
+    const {page, ready, send} = await open(t);
+    const payload = init(ready, true, true);
+    assert.equal(await send({...payload, options: {...payload.options, allow_gradient: coextruded, max_gradient_colors: 7}}), true);
+    assert.equal(await page.locator("#modeSwitch").isChecked(), false);
+    assert.equal(await page.locator("#gradientCtrlBar").isVisible(), coextruded, "Solid shows its color bar only with co-extruded colors");
+    if (!coextruded) continue;
+    assert.equal(await page.locator("#gradientRemove").isVisible(), false, "a single solid color has nothing to remove");
+    await page.locator("#gradientAdd").click();
+    await page.locator("#gradientAdd").click();
+    const thumbs = await page.locator(".gradient-thumb").evaluateAll(elements => elements.map(element => {
+      const rect = element.getBoundingClientRect(), track = element.parentElement.getBoundingClientRect();
+      return Math.round((rect.left + rect.width / 2 - track.left) / track.width * 100);
+    }));
+    assert.deepEqual(thumbs, [17, 50, 83], "each color block's thumb sits in the middle of its block");
+    // A click on the track selects the color block under the pointer.
+    const box = await page.locator("#gradientStops").boundingBox();
+    await page.mouse.click(box.x + box.width * 0.05, box.y + box.height / 2);
+    assert.equal(await page.locator(".gradient-thumb").first().getAttribute("aria-pressed"), "true");
+    await page.locator("#hexInput").fill("112233");
+    const selection = await page.evaluate(() => ColorPickerDialog.exportSelection());
+    assert.equal(selection.type, "coextruded");
+    assert.equal(selection.colors.length, 3);
+    assert.equal(selection.colors[0], "#11223367");
+    await page.locator("label[for=modeSwitch]").click();
+    assert.deepEqual(await page.evaluate(() => ColorPickerDialog.exportSelection()), {...selection, type: "gradient"});
+    await page.locator("label[for=modeSwitch]").click();
+    assert.deepEqual(await page.evaluate(() => ColorPickerDialog.exportSelection()), selection, "the colors carry over and back");
+    await page.locator("#confirmBtn").click();
+    assert.deepEqual(await page.evaluate(() => messages.at(-1)), {command: "confirm", page_id: ready.page_id, selection});
+  }
 });

@@ -502,8 +502,8 @@ TEST_CASE("A project keeps the High Flow column of an unsaved filament", "[Filam
     CHECK(different_settings_of(project, slot).find("filament_max_volumetric_speed") != std::string::npos);
 
     auto second = project_round_trip(*bundle);
-    // The U1 gets at least one filament slot per extruder.
-    REQUIRE(second->filament_presets.size() == std::max<size_t>(slots.size(), 4));
+    // A saved project keeps its filament slots even when the printer has more tool heads.
+    REQUIRE(second->filament_presets.size() == slots.size());
     const Preset *loaded = second->filaments.find_preset(second->filament_presets[slot], false);
     REQUIRE(loaded != nullptr);
     CHECK(texts_of(loaded->config, "filament_extruder_variant") == std::vector<std::string>{STANDARD, HIGH_FLOW});
@@ -698,15 +698,10 @@ TEST_CASE("Opening a project with High Flow values leaves the system filament un
     project.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values[1] = 22.;
     const std::set<std::string> different{"filament_max_volumetric_speed"};
 
-    std::string original_name;
-    SECTION("a user preset made from Generic PETG") {
-        project.option<ConfigOptionString>("inherits", true)->value = PETG;
-        original_name                                                = "My PETG from the project";
-    }
-    SECTION("Generic PETG itself with changes") {
-        project.option<ConfigOptionString>("inherits", true)->value.clear();
-        original_name = PETG;
-    }
+    const bool user_preset = GENERATE(false, true);
+    CAPTURE(user_preset);
+    project.option<ConfigOptionString>("inherits", true)->value = user_preset ? PETG : "";
+    const std::string original_name = user_preset ? "My PETG from the project" : PETG;
     // Called as PresetBundle::load_config_file_config does for a 3MF: the file name as the name, the
     // stored preset name as the original name. The preset is then embedded in the project, not saved.
     const auto loaded = bundle->filaments.load_external_preset("project.3mf", "project.3mf", original_name, project, different,

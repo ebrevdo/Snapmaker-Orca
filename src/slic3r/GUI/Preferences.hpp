@@ -38,7 +38,7 @@ namespace Slic3r { namespace GUI {
 #define DESIGN_LEFT_MARGIN 25
 
 // The tabs other dialogs open Preferences on.
-enum class PreferencesTab { General, Control, Graphics, Online };
+enum class PreferencesTab { General, Control, Graphics, Online, Developer, Files = General, Behaviour = General };
 
 class PreferencesDialog : public DPIDialog
 {
@@ -72,6 +72,7 @@ public:
 
     ~PreferencesDialog();
 
+    void show_download_path();
     void select_tab(PreferencesTab tab, const std::string& option = {});   // and scrolls a combobox option's row into view, focused
 
     wxString m_backup_interval_time;

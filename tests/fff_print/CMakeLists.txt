@@ -4,7 +4,9 @@ add_executable(${_TEST_NAME}_tests
 	test_helpers.cpp
 	test_helpers.hpp
 	test_adaptive_pressure_advance.cpp
+	test_bridge.cpp
 	test_calib.cpp
+	test_conflict_checker.cpp
 	test_cooling.cpp
 	test_extrusion_entity.cpp
 	test_extrusion_processor.cpp
@@ -28,6 +30,7 @@ add_executable(${_TEST_NAME}_tests
 	test_per_head_process.cpp # Snapmaker Orca: process speeds per tool head, what only a slice shows
 	test_painted_segmentation.cpp # Snapmaker Orca: painted segmentation with outer-wall overrides and layer runs
 	test_multimaterial_segmentation.cpp
+	test_painted_modifier.cpp
 	test_perimeters.cpp
 	# Seam geometry and pipeline regressions share the existing Print fixtures.
 	test_precise_seam.cpp

@@ -29,6 +29,8 @@ set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CA
 add_subdirectory(libslic3r)
 
 if (SLIC3R_GUI)
+    # Before wxWidgets is found, so the automation core builds without wx (see its CMakeLists.txt).
+    add_subdirectory(libslic3r_automation)
     add_subdirectory(glad)
     # imgui, imguizmo, and hidapi are now included from deps_src
     add_subdirectory(libvgcode)
@@ -331,9 +333,11 @@ if (WIN32)
     endif ()
     # copy libpython to the bin folder for Windows
     add_custom_command(TARGET Snapmaker_Orca POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:Snapmaker_Orca>/python"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_PREFIX_PATH}/libpython" "$<TARGET_FILE_DIR:Snapmaker_Orca>/python"
-        COMMENT "Copying Python runtime into the build tree"
+        COMMAND ${CMAKE_COMMAND} "-DSOURCE=${CMAKE_PREFIX_PATH}/libpython"
+            "-DDESTINATION=$<TARGET_FILE_DIR:Snapmaker_Orca>/python"
+            "-DSTAMP=${CMAKE_CURRENT_BINARY_DIR}/python_runtime_$<CONFIG>.stamp"
+            -P "${CMAKE_SOURCE_DIR}/cmake/modules/StagePythonRuntime.cmake"
+        COMMENT "Updating the Python runtime in the build tree"
         VERBATIM)
 
     if (CMAKE_CONFIGURATION_TYPES)

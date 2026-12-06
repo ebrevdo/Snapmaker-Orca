@@ -15867,12 +15867,12 @@ msgid "%1% modifier \"%2%\" of \"%3%\" (%4% in total) covers an entire perimeter
 msgstr "Модификатор «%2%» (%1%) модели «%3%» (всего: %4%) охватывает периметр целиком"
 
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "модификатор «%1%» модели «%2%» не повлиял на шов (возможно, он не достигает осевой линии печатаемого периметра)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "модификатор «%1%» модели «%2%» не повлиял на шов"
 
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "модификатор «%1%» модели «%2%» (всего: %3%) не повлиял на шов (возможно, он не достигает осевой линии печатаемого периметра)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "модификатор «%1%» модели «%2%» (всего: %3%) не повлиял на шов"
 
 msgid "Seam placement may differ from expected."
 msgstr "Размещение шва может отличаться от ожидаемого."
@@ -16124,8 +16124,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "Диапазон допустимых температур сопла задан некорректно. Минимально допустимая температура сопла не может быть выше максимально допустимой."
 
 # В подсказках стрелочки "→" не работают
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Если вас это не пугает, эту проверку можно отключить настройкой слайсера «Игнорировать перепад температур» (Настройки > Управление > Нарезка)."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Если вас это не пугает, эту проверку можно отключить настройкой слайсера «Игнорировать перепад температур» (Настройки > Поведение > Подготовка)."
 
 msgid "A prime tower requires that all objects have the same layer height."
 msgstr "Для использования черновой башни требуется, чтобы у всех моделей была одинаковая высота слоя."
@@ -45810,3 +45810,129 @@ msgstr ""
 #~ "Изменить эти настройки автоматически? \n"
 #~ "Да - Изменить эти настройки и включить сдвиг периметров\n"
 #~ "Нет - Отказаться от использования сдвига периметров"
+
+msgid "Snapmaker Orca is still starting…"
+msgstr ""
+
+#. TRN %1% is a step number, %2% the name of the tool the replay asks for.
+#, possible-boost-format
+msgid "Step %1% uses a tool this version of Snapmaker Orca doesn't have: %2%"
+msgstr ""
+
+#. TRN Python scripts window. --unrestricted-scripts is a command line option:
+#. keep it as it is.
+msgid ""
+"Snapmaker Orca was started with --unrestricted-scripts, so scripts run "
+"unrestricted until it closes, whatever this setting says."
+msgstr ""
+
+msgid ""
+"Each object in the file is loaded on its own, as Snapmaker Orca usually "
+"loads AMF files."
+msgstr ""
+
+msgid ""
+"Use the body names stored in the file, when there are any. When disabled, "
+"the usual Snapmaker Orca names are used; existing project names are kept."
+msgstr ""
+
+msgid ""
+"Some original names contain characters that Snapmaker Orca cannot use. "
+"Choose how to change them before importing."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The following settings refer to plugins Snapmaker Orca can't identify on this computer:\n"
+"\n"
+"%1%\n"
+"\n"
+"If you save anyway, the preset won't keep the plugin references for these settings. On another computer, Orca Slicer won't know which plugins to offer, and the settings may not work there."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The following settings refer to plugins Snapmaker Orca can't identify on this computer:\n"
+"\n"
+"%1%\n"
+"\n"
+"If you save anyway, the project won't keep the plugin references for these settings. On another computer, Orca Slicer won't know which plugins to offer, and the settings may not work there."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"The presets being saved refer to plugins Snapmaker Orca can't identify on this computer:\n"
+"\n"
+"%1%\n"
+"\n"
+"If you save anyway, the presets won't keep the plugin references for these settings. On another computer, Orca Slicer won't know which plugins to offer, and the settings may not work there."
+msgstr ""
+
+#. TRN The name of a plugin permission: calling OrcaSlicer's tools, the
+#. commands AI agents call (MCP tools).
+msgid "Snapmaker Orca tools"
+msgstr ""
+
+#. TRN %s is the plugin's name. "OrcaSlicer's tools" are the commands AI
+#. agents call (MCP tools).
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" asks to call Snapmaker Orca's tools, as AI agents do. With them it can change your project, presets and files, run post-processing scripts and other programs, work in Snapmaker Orca's window while you use it, and answer dialogs, permission requests included, so it can also give itself any other permission.\n"
+"\n"
+"Allow it only for a plugin you trust."
+msgstr ""
+
+msgid ""
+"Act as an MCP server on standard input and output for clients that cannot "
+"use HTTP, forwarding to the running Snapmaker Orca (started with --mcp when "
+"none answers)."
+msgstr ""
+
+msgid "Python is not available in this Snapmaker Orca."
+msgstr ""
+
+#. TRN The first comment line a new replay starts with. MCP is the protocol AI
+#. agents use to drive OrcaSlicer.
+msgid ""
+"A replay file runs Snapmaker Orca's tools in order, the way an AI agent does"
+" through MCP."
+msgstr ""
+
+msgid "Don't use Snapmaker Orca until the replay finishes."
+msgstr ""
+
+msgid "Replays can't run while Snapmaker Orca is starting or closing."
+msgstr ""
+
+#. TRN A comment line of a new script in the Run Script panel. orca.host is
+#. the name of OrcaSlicer's Python API.
+msgid ""
+"Run Script runs Python with Snapmaker Orca's tools and the orca.host API."
+msgstr ""
+
+msgid "Don't use Snapmaker Orca until the script finishes."
+msgstr ""
+
+#. TRN %s is the cell marker "# %%", written as is. orca.host is the name of
+#. OrcaSlicer's Python API.
+#, possible-c-format, possible-boost-format
+msgid ""
+"A Python script runs inside Snapmaker Orca and can call every tool an AI "
+"agent can, plus the whole orca.host API. Split it into cells with %s and try"
+" one cell at a time."
+msgstr ""
+
+msgid "Scripts can't run while Snapmaker Orca is starting or closing."
+msgstr ""
+
+msgid ""
+"Allow this plugin to call Snapmaker Orca's tools, as AI agents do: change "
+"your project, presets and files, run post-processing scripts, and answer "
+"dialogs, permission requests included."
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence
+#. says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: changing the language restarts Snapmaker Orca."
+msgstr ""

@@ -9,6 +9,7 @@
 #include "PrintConfig.hpp"
 
 #include <boost/algorithm/string.hpp>
+#include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
@@ -41,6 +42,10 @@ const std::set<std::string>& composed_keys()
         // jerk / junction deviation
         "default_jerk", "outer_wall_jerk", "inner_wall_jerk", "infill_jerk", "top_surface_jerk", "initial_layer_jerk",
         "default_junction_deviation",
+        // volumetric alternatives to the linear speeds
+        "initial_layer_volumetric_flow", "initial_layer_infill_volumetric_flow", "outer_wall_volumetric_flow", "inner_wall_volumetric_flow",
+        "sparse_infill_volumetric_flow", "internal_solid_infill_volumetric_flow", "top_surface_volumetric_flow", "gap_infill_volumetric_flow",
+        "support_volumetric_flow", "support_interface_volumetric_flow", "bridge_volumetric_flow", "internal_bridge_volumetric_flow",
         // line widths (flow_independent_keys): read from the width source's Standard shared column
         "line_width", "initial_layer_line_width", "outer_wall_line_width", "inner_wall_line_width", "top_surface_line_width",
         "sparse_infill_line_width", "internal_solid_infill_line_width", "support_line_width", "bridge_line_width",

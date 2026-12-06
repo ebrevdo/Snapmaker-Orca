@@ -171,6 +171,7 @@ public:
 		
 		// Calculate extrusion flow from desired line width, nozzle diameter, filament diameter and layer_height:
 		m_extrusion_flow = extrusion_flow(layer_height);
+
 	}
 
 	// Return the wipe tower position.
@@ -256,6 +257,9 @@ public:
         float               infill_speed = 0.f;
         float               perimeter_speed = 0.f;
         float               first_layer_speed = 0.f;
+        float               infill_volumetric_flow = 0.f;
+        float               perimeter_volumetric_flow = 0.f;
+        float               first_layer_volumetric_flow = 0.f;
         // Tallest layer this filament's nozzle can lay down; caps the sparse layer combination.
         float               max_layer_height = 0.f;
     };
@@ -313,10 +317,20 @@ private:
     std::vector<double> m_head_perimeter_speed;
     std::vector<size_t> m_filament_slot;
     float  m_wipe_tower_max_purge_speed   = 90.f;
-    float  travel_speed() const      { return m_current_tool < m_filpar.size() ? m_filpar[m_current_tool].travel_speed : 0.f; }
-    float  infill_speed() const      { return m_current_tool < m_filpar.size() ? m_filpar[m_current_tool].infill_speed : 80.f; }
-    float  perimeter_speed() const   { return m_current_tool < m_filpar.size() ? m_filpar[m_current_tool].perimeter_speed : 80.f; }
-    float  first_layer_speed() const { return m_current_tool < m_filpar.size() ? m_filpar[m_current_tool].first_layer_speed : 30.f; }
+    float  travel_speed() const { return m_current_tool < m_filpar.size() ? m_filpar[m_current_tool].travel_speed : 0.f; }
+    float  infill_speed() const { return tower_speed(&FilamentParameters::infill_speed, &FilamentParameters::infill_volumetric_flow, 80.f); }
+    float  perimeter_speed() const { return tower_speed(&FilamentParameters::perimeter_speed, &FilamentParameters::perimeter_volumetric_flow, 80.f); }
+    float  first_layer_speed() const { return tower_speed(&FilamentParameters::first_layer_speed, &FilamentParameters::first_layer_volumetric_flow, 30.f); }
+    float  tower_speed(float FilamentParameters::*linear_speed, float FilamentParameters::*volumetric_flow, float fallback) const
+    {
+        if (m_current_tool >= m_filpar.size())
+            return fallback;
+        const FilamentParameters &filament = m_filpar[m_current_tool];
+        const float mm3_per_mm = m_extrusion_flow * filament.filament_area;
+        return filament.*volumetric_flow > 0.f && mm3_per_mm > 0.f ? filament.*volumetric_flow / mm3_per_mm : filament.*linear_speed;
+    }
+    ConfigOptionFloatsOrPercentsNullable m_head_infill_volumetric_flow;
+    ConfigOptionFloatsOrPercentsNullable m_head_perimeter_volumetric_flow;
     size_t m_first_layer_idx    = size_t(-1);
     bool   m_enable_tower_interface_features = false;
     bool   m_enable_tower_interface_cooldown_during_tower = false;

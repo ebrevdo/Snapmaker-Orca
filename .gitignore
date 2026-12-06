@@ -59,3 +59,5 @@ ctest_results.xml
 .claude/
 .hermes/
 CLAUDE.md
+.superpowers/
+docs/sf-plan/

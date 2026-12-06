@@ -1,6 +1,7 @@
 // for scroll
 #include <wx/gdicmn.h>
 #include <wx/scrolwin.h>
+#include <algorithm>
 #include <cstddef>
 #include <wx/panel.h>
 #include <wx/event.h>

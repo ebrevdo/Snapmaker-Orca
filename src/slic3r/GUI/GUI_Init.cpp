@@ -4,6 +4,7 @@
 
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/InstanceCheck.hpp"
+#include "slic3r/GUI/Mcp/LaunchRun.hpp"
 #ifdef __APPLE__
 #include "slic3r/GUI/DeepLinkHandlerMac.h"
 #endif
@@ -12,6 +13,7 @@
 #include "slic3r/GUI/I18N.hpp"
 
 // To show a message box if GUI initialization ends up with an exception thrown.
+#include <string>
 #include <vector>
 #include <utility>
 #include <wx/init.h>
@@ -59,7 +61,8 @@ int GUI_Run(GUI_InitParams &params)
         //if (gui->get_app_mode() != GUI::GUI_App::EAppMode::GCodeViewer) {
             // G-code viewer is currently not performing instance check, a new G-code viewer is started every time.
             bool gui_single_instance_setting = gui->app_config->get("app", "single_instance") == "true";
-            if (Slic3r::instance_check(params.argc, params.argv, gui_single_instance_setting)) {
+            // A command line's run reports its own exit code, so it keeps a window of its own.
+            if (Slic3r::instance_check(params.argc, params.argv, gui_single_instance_setting, !params.mcp.run_file.empty())) {
                 //TODO: do we have delete gui and other stuff?
                 return -1;
             }
@@ -72,33 +75,13 @@ int GUI_Run(GUI_InitParams &params)
         register_mac_deep_link_handler();
 #endif
 
+        int result = 0;
 #ifdef _WIN32
-        // argv[0] from boost::nowide::narrow() is UTF-8, but wxEntry expects
-        // the system ANSI codepage (CP_ACP). When the executable path contains
-        // non-ASCII characters, the encoding mismatch causes wxWidgets to
-        // show: "Command line argument 0 couldn't be converted to Unicode".
-        // Rebuild argv[0] from the real module path using the proper codepage.
-        {
-            wchar_t module_path[MAX_PATH + 1] = {0};
-            GetModuleFileNameW(nullptr, module_path, MAX_PATH);
-            char module_ansi[MAX_PATH * 2 + 1] = {0};
-            auto  to_acp = [&](const wchar_t* src, DWORD flags = 0) {
-                return WideCharToMultiByte(CP_ACP, flags, src, -1,
-                                           module_ansi, sizeof(module_ansi),
-                                           nullptr, nullptr);
-            };
-            if (to_acp(module_path, WC_NO_BEST_FIT_CHARS) == 0) {
-                // Fallback: conversion failed, use ASCII-safe short path
-                wchar_t short_path[MAX_PATH + 1] = {0};
-                GetShortPathNameW(module_path, short_path, MAX_PATH);
-                to_acp(short_path);
-                // If the fallback also fails, module_ansi stays empty;
-                // wxEntry will use its own default behavior.
-            }
-            int   safe_argc = 1;
-            char* safe_argv[] = { module_ansi, nullptr };
-            return wxEntry(safe_argc, safe_argv);
-        }
+        // wxEntry(char**) decodes argv[0] with the ANSI code page, so a non-ASCII install path needs the UTF-16 overload.
+        std::wstring app_name = boost::nowide::widen(params.argv[0]);
+        int          argc     = 1;
+        wchar_t     *argv[]   = { app_name.data(), nullptr };
+        result = wxEntry(argc, argv);
 #else
         if (params.argc > 1) {
             // STUDIO-273 wxWidgets report error when opening some files with specific names
@@ -106,11 +89,15 @@ int GUI_Run(GUI_InitParams &params)
             int                 argc = 1;
             std::vector<char *> argv;
             argv.push_back(params.argv[0]);
-            return wxEntry(argc, argv.data());
+            result = wxEntry(argc, argv.data());
         } else {
-            return wxEntry(params.argc, params.argv);
+            result = wxEntry(params.argc, params.argv);
         }
 #endif
+        // A --run file reports its outcome as the process exit code.
+        if (const int run_code = Mcp::launch_exit_code(); run_code >= 0)
+            return run_code;
+        return result;
     } catch (const Slic3r::Exception &ex) {
         BOOST_LOG_TRIVIAL(error) << ex.what() << std::endl;
         wxMessageBox(boost::nowide::widen(ex.what()), _L("Snapmaker Orca GUI initialization failed"), wxICON_STOP);

@@ -1,4 +1,5 @@
 #include <catch2/catch_all.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp"
@@ -615,9 +616,7 @@ TEST_CASE("Local-Z plans follow repeated object and part filament changes", "[Mi
     config.set("enable_prime_tower", false);
     config.set("flush_into_infill", true);
 
-    bool assign_part = false;
-    SECTION("Object assignment") {}
-    SECTION("Part assignment") { assign_part = true; }
+    const bool assign_part = GENERATE(false, true);
     ModelConfig& assignment = assign_part ? volume->config : object->config;
 
     Print print;
@@ -655,10 +654,10 @@ TEST_CASE("Filament changes retain slices without whole-object Local-Z", "[Mixed
 
     DynamicPrintConfig config = mixed_region_print_config("");
     config.set("enable_prime_tower", false);
-    config.set("dithering_local_z_mode", true);
-    config.set("dithering_local_z_whole_objects", true);
-    SECTION("Local-Z disabled") { config.set("dithering_local_z_mode", false); }
-    SECTION("Full domain disabled") { config.set("dithering_local_z_whole_objects", false); }
+    const bool local_z = GENERATE(false, true);
+    CAPTURE(local_z);
+    config.set("dithering_local_z_mode", local_z);
+    config.set("dithering_local_z_whole_objects", !local_z);
 
     Print print;
     print.set_status_silent();
@@ -743,29 +742,20 @@ TEST_CASE("Local-Z layers preserve mixed infill when purge overrides are enabled
             Polygon({Point::new_scale(0., 0.), Point::new_scale(20., 0.), Point::new_scale(20., 20.), Point::new_scale(0., 20.)}));
     }
 
-    bool expect_subdivision = true;
-    SECTION("Mixed object is collected after an ordinary purge object") {}
-    SECTION("Single-pass intervals keep ordinary flushing")
-    {
+    enum class IntervalCase { Subdivided, SinglePass, Unmixed, UnsplitPlan, MissingPlan };
+    const auto interval_case = GENERATE(IntervalCase::Subdivided, IntervalCase::SinglePass, IntervalCase::Unmixed,
+                                        IntervalCase::UnsplitPlan, IntervalCase::MissingPlan);
+    CAPTURE(static_cast<int>(interval_case));
+    if (interval_case == IntervalCase::SinglePass)
         interval.sublayer_count = 1;
-        expect_subdivision      = false;
-    }
-    SECTION("Unmixed intervals keep ordinary flushing")
-    {
+    if (interval_case == IntervalCase::Unmixed)
         interval.has_mixed_paint = false;
-        expect_subdivision       = false;
-    }
-    SECTION("Unsplit plans keep ordinary flushing")
-    {
-        for (SubLayerPlan& plan : plans)
+    if (interval_case == IntervalCase::UnsplitPlan)
+        for (SubLayerPlan &plan : plans)
             plan.split_interval = false;
-        expect_subdivision = false;
-    }
-    SECTION("Missing plans keep ordinary flushing")
-    {
+    if (interval_case == IntervalCase::MissingPlan)
         plans.clear();
-        expect_subdivision = false;
-    }
+    const bool expect_subdivision = interval_case == IntervalCase::Subdivided;
 
     // The second object must protect the whole shared layer, even the first object's support and infill.
     PrintObject *mixed_object = *(print.objects().end() - 1);

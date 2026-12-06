@@ -3,6 +3,7 @@
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
+#include "slic3r/plugin/host/PluginPages.hpp"
 #include "WebViewDialog.hpp"
 #include "Plater.hpp"
 #include "GLCanvas3D.hpp" // ORCA: for live preview refresh when toggling "Dim lower layers"
@@ -1328,6 +1329,7 @@ wxBoxSizer* PreferencesDialog::create_item_downloads(wxString title, wxString to
     wxBoxSizer *m_sizer = create_item_label(title, tooltip);
 
     auto m_staticTextPath = new wxStaticText(m_parent, wxID_ANY, download_path, wxDefaultPosition, wxSize(FromDIP(120),-1), wxST_ELLIPSIZE_END);
+    m_staticTextPath->SetName("download_path");
     m_staticTextPath->SetForegroundColour(DESIGN_GRAY600_COLOR);
     m_staticTextPath->SetFont(::Label::Body_14);
     m_staticTextPath->Wrap(-1);
@@ -1355,6 +1357,16 @@ wxBoxSizer* PreferencesDialog::create_item_downloads(wxString title, wxString to
     m_sizer->Add(m_staticTextPath , 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
 
     return m_sizer;
+}
+
+void PreferencesDialog::show_download_path()
+{
+    if (auto *label = dynamic_cast<wxStaticText *>(FindWindow("download_path"))) {
+        const wxString path = wxString::FromUTF8(app_config->get("download_path"));
+        label->SetLabelText(path);
+        label->SetToolTip(path);
+        label->GetParent()->Layout();
+    }
 }
 
 wxBoxSizer *PreferencesDialog::create_item_bambu_cloud(wxString title, wxString tooltip)
@@ -2494,7 +2506,7 @@ void PreferencesDialog::create_items()
     //////////////////////////
     //// DEVELOPER TAB
     /////////////////////////////////////
-    m_pref_tabs->AppendItem(_L("Developer"));
+    m_tab_index[PreferencesTab::Developer] = m_pref_tabs->AppendItem(_L("Developer"));
     f_sizers.push_back(new wxFlexGridSizer(1, 1, v_gap, 0));
     g_sizer = f_sizers.back();
     g_sizer->AddGrowableCol(0, 1);

@@ -357,16 +357,12 @@ public:
         , m_filpar(filament_parameters)
         , m_printer_model(printer_model)
     {
-        // ORCA: This class is only used by non BBL printers, so set the parameter appropriately.
-        // This fixes an issue where the wipe tower was using BBL tags resulting in statistics for purging in the purge tower not being displayed.
-        GCodeProcessor::s_IsBBLPrinter = false;
-        // adds tag for analyzer:
-        std::ostringstream str;
-        str << ";" << GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height) << m_layer_height
-            << "\n"; // don't rely on GCodeAnalyzer knowing the layer height - it knows nothing at priming
-        str << ";" << GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role) << ExtrusionEntity::role_to_string(erWipeTower) << "\n";
-        m_gcode += str.str();
-        change_analyzer_line_width(line_width);
+            // adds tag for analyzer:
+            std::ostringstream str;
+            str << ";" << GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height) << m_layer_height << "\n"; // don't rely on GCodeAnalyzer knowing the layer height - it knows nothing at priming
+            str << ";" << GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role) << ExtrusionEntity::role_to_string(erWipeTower) << "\n";
+            m_gcode += str.str();
+            change_analyzer_line_width(line_width);
     }
 
     WipeTowerWriter2& change_analyzer_line_width(float line_width)
@@ -1140,6 +1136,8 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
 {
     // The travel, first layer, infill and perimeter speeds are read per filament in set_extruder(),
     // in the slot of the tool head that holds it.
+    m_head_infill_volumetric_flow = default_region_config.sparse_infill_volumetric_flow;
+    m_head_perimeter_volumetric_flow = default_region_config.inner_wall_volumetric_flow;
 
     // If this is a single extruder MM printer, we will use all the SE-specific config values.
     // Otherwise, the defaults will be used to turn off the SE stuff.
@@ -1201,6 +1199,12 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
         auto         value_at = [](const std::vector<double> &values, size_t i) {
             return values.empty() ? 0.f : float(values[i < values.size() ? i : 0]);
         };
+        if (config.enable_volumetric_speeds) {
+            const double max_flow = config.filament_max_volumetric_speed.get_at(variant_column);
+            m_filpar[idx].infill_volumetric_flow = float(m_head_infill_volumetric_flow.get_at(head).get_abs_value(max_flow));
+            m_filpar[idx].perimeter_volumetric_flow = float(m_head_perimeter_volumetric_flow.get_at(head).get_abs_value(max_flow));
+            m_filpar[idx].first_layer_volumetric_flow = float(config.initial_layer_volumetric_flow.get_at(head).get_abs_value(max_flow));
+        }
         m_filpar[idx].travel_speed      = float(config.travel_speed.get_at(head));
         m_filpar[idx].first_layer_speed = float(config.initial_layer_speed.get_at(head));
         if (m_filpar[idx].first_layer_speed == 0.f)

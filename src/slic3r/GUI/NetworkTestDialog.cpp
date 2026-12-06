@@ -19,6 +19,7 @@
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
+#include <boost/format.hpp>
 #include <wx/event.h>
 #include <wx/string.h>
 #include <wx/wx.h>

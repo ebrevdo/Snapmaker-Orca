@@ -1,4 +1,5 @@
 #include <catch2/catch_all.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -191,19 +192,19 @@ std::vector<std::string> source_names(const std::vector<PerHeadProcess::Source> 
 
 } // namespace
 
-TEST_CASE("The composed key set is the 32 speed, acceleration and jerk keys of the variant keys", "[PerHeadProcess][PerHeadWidth][phs_key_set]")
+TEST_CASE("Per-head composition includes linear and volumetric speeds alongside acceleration, jerk and width", "[PerHeadProcess][PerHeadWidth][phs_key_set]")
 {
     const std::set<std::string> &composed = PerHeadProcess::composed_keys();
-    // 32 speeds, accelerations and jerk keys plus the nine line widths.
-    CHECK(composed.size() == 41);
-    // 54 value keys (44 speeds, accelerations, jerk and switches, the nine line widths of the Quality
+    // 32 speeds, accelerations and jerk keys, 12 volumetric speeds and nine line widths.
+    CHECK(composed.size() == 53);
+    // 66 value keys (56 speeds, accelerations, jerk and switches, the nine line widths of the Quality
     // page and the top surface flow ratio), the ids, the variants and the marker of the values set per tool head.
-    CHECK(print_options_with_variant.size() == 57);
+    CHECK(print_options_with_variant.size() == 69);
     CHECK(print_options_with_variant.count(PerHeadProcess::override_key) == 1);
     CHECK(composed.count(PerHeadProcess::override_key) == 0);
-    // 51 keys can be set per tool head: the value keys without the three uniform switches.
+    // 63 keys can be set per tool head: the value keys without the three uniform switches.
     const std::set<std::string> &editable = PerHeadProcess::head_editable_keys();
-    CHECK(editable.size() == 51);
+    CHECK(editable.size() == 63);
     CHECK(editable.count("small_support_perimeter_speed") == 1);
     CHECK(editable.count("small_support_perimeter_threshold") == 1);
     // The nine line widths: flow-independent, editable per tool head and composed from the width
@@ -394,7 +395,7 @@ TEST_CASE("On the shipped U1 presets each off-size tool head follows the process
         CHECK(sources[1].reason == PerHeadProcess::Reason::Derived);
         CHECK(sources[2].reason == PerHeadProcess::Reason::Derived);
         CHECK(sources[3].reason == PerHeadProcess::Reason::HomeSize);
-        CHECK(sources[1].composed_keys.size() == 41);
+        CHECK(sources[1].composed_keys.size() == PerHeadProcess::composed_keys().size());
         CHECK(sources[1].kept_keys.empty());
 
         // One slot per tool head on the U1 (no nozzle stats): the off-size heads carry the 0.2 / 0.6
@@ -460,7 +461,7 @@ TEST_CASE("On the shipped U1 presets each off-size tool head follows the process
         const std::vector<PerHeadProcess::Source> sources = PerHeadProcess::head_sources(*bundle);
         REQUIRE(sources.size() == 4);
         CHECK(sources[1].kept_keys == std::vector<std::string>{"default_acceleration"});
-        CHECK(sources[1].composed_keys.size() == 40);
+        CHECK(sources[1].composed_keys.size() == PerHeadProcess::composed_keys().size() - 1);
         const DynamicPrintConfig composed = bundle->full_config_for_print(false);
         CHECK(floats_of(composed, "default_acceleration") == std::vector<double>{3000., 3000., 3000., 3000.});
         CHECK(floats_of(composed, "outer_wall_speed") == std::vector<double>{200., 120., 120., 200.});
@@ -1945,7 +1946,7 @@ TEST_CASE("The High Flow rule applies to a High Flow tool head without High Flow
         CHECK(sources[1].derived);
         REQUIRE(sources[1].preset != nullptr);
         CHECK(sources[1].preset->name == STD_020_04);
-        CHECK(sources[1].composed_keys.size() == 41);
+        CHECK(sources[1].composed_keys.size() == PerHeadProcess::composed_keys().size());
         CHECK(sources[1].kept_keys.empty());
         CHECK(PerHeadProcess::reads_high_flow(sources[1], nvtHighFlow, printer));
         // A Standard head of the home size is not derived; the other sizes keep the size rule.
