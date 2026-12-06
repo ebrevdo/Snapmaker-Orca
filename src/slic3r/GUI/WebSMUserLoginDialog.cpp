@@ -1,4 +1,6 @@
 #include "WebSMUserLoginDialog.hpp"
+#include "GUI.hpp"
+#include "Widgets/Label.hpp"
 
 #include <string.h>
 #include "I18N.hpp"

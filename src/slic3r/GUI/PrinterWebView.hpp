@@ -6,6 +6,8 @@
 #include "wx/cmdline.h"
 #include "wx/notifmsg.h"
 #include "wx/settings.h"
+#include <wx/setup.h>
+#include <wx/event.h>
 #include <wx/webview.h>
 #include <wx/string.h>
 
@@ -27,6 +29,7 @@
 #include <wx/timer.h>
 #include <memory>
 #include "Lazy.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 
 namespace Slic3r {
@@ -51,6 +54,7 @@ public:
     void update_mode();
     bool isSnapmakerPage();
     bool is_u1_device_page();
+    bool Show(bool show = true) override;
     void sendMessage(const std::string& msg);
     wxWebView* get_browser() const { return m_browser; }
 
@@ -58,10 +62,18 @@ private:
     friend class PrinterWebViewHandler;
 
     void SendAPIKey();
+    void create_browser();
+    void reset_browser();
 
     wxWebView* m_browser;
     long m_zoomFactor;
     wxString m_apikey;
+    bool m_apikey_sent{false};
+    wxString m_url;
+    wxString m_url_deferred;
+    PrintHostType m_host_type{htOctoPrint};
+    bool m_url_loaded{false};
+    bool m_reset_on_show{false};
     // ORCA: host specific webview handler (Elegoo, ...). Null when the view shows the
     // Snapmaker flutter device page, which is driven through SSWCP instead.
     std::unique_ptr<PrinterWebViewHandler> m_handler;

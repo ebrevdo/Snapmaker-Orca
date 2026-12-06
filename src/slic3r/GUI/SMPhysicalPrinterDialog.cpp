@@ -1,4 +1,5 @@
 #include "SMPhysicalPrinterDialog.hpp"
+#include "Plater.hpp"
 #include "PresetComboBoxes.hpp"
 #include "PrinterCloudAuthDialog.hpp"
 

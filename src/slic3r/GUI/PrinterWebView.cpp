@@ -1,22 +1,42 @@
 #include "PrinterWebView.hpp"
 
-#include "I18N.hpp"
 #include "PrinterWebViewHandler.hpp"
+#include "I18N.hpp"
+
 #include "slic3r/GUI/PrinterWebView.hpp"
-#include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "common_func/common_func.hpp"
+#include <slic3r/GUI/Widgets/WebView.hpp>
+#include <slic3r/GUI/Widgets/WebViewHostDialog.hpp>
 
+#include "libslic3r_version.h"
+#include <libslic3r/PrintConfig.hpp>
+#include "libslic3r/Utils.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PresetBundle.hpp"
+
+#include <boost/log/trivial.hpp>
 #include <boost/filesystem/path.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <wx/event.h>
+#include <wx/panel.h>
+#include <wx/gdicmn.h>
+#include <wx/log.h>
 #include <wx/sizer.h>
 #include <wx/string.h>
 #include <wx/toolbar.h>
-
-#include <slic3r/GUI/Widgets/WebView.hpp>
+#include <wx/utils.h>
 #include <wx/webview.h>
 #include "slic3r/GUI/SSWCP.hpp"
 #include "sentry_wrapper/SentryWrapper.hpp"
+
+#include <memory>
+#include <utility>
+
+class wxWindow;
 
 #ifdef __linux__
 #include <webkit2/webkit2.h>
@@ -100,6 +120,17 @@ static void inject_vue_resize_workaround(wxWebView *webView)
 }
 #endif
 
+// The strings of the page shown when the printer has no connection set up
+// (resources/web/orca/missing_connection.html), keyed by its data-i18n ids.
+static void add_page_strings(wxWebView *webView)
+{
+    const nlohmann::json strings = {
+        {"printer_connection", _u8L("Printer Connection")},
+        {"printer_connection_setup", _u8L("Please set up your printer connection to view the device.")},
+    };
+    webView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(strings)));
+}
+
 PrinterWebView::PrinterWebView(wxWindow *parent)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
     , m_browser(nullptr)
@@ -116,27 +147,13 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     // home view has armed it already).
     wxGetApp().start_flutter_wcp_timeout_watch();
       // Create the webview
-    m_browser = WebView::CreateWebView(this, real_url);
-    if (m_browser == nullptr) {
-        wxLogError("Could not init m_browser");
+    create_browser();
+    if (m_browser == nullptr)
         return;
-    }
-
-#ifdef __linux__
-    inject_vue_resize_workaround(m_browser);
-
-    auto cookiesPath = boost::filesystem::path(data_dir() + "/cache/cookies.db");
-    auto wv = static_cast<WebKitWebView*>(m_browser->GetNativeBackend());
-    auto wv_ctx = webkit_web_view_get_context(wv);
-    auto cookieManager = webkit_web_context_get_cookie_manager(wv_ctx);
-    webkit_cookie_manager_set_persistent_storage(cookieManager, cookiesPath.c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
-#endif
-
-    // Panel bind so WebViewWebKit's navigation gate (also on the webview) still sees LOADED/ERROR.
-    Bind(wxEVT_WEBVIEW_ERROR, &PrinterWebView::OnError, this, m_browser->GetId());
-    Bind(wxEVT_WEBVIEW_LOADED, &PrinterWebView::OnLoaded, this, m_browser->GetId());
-    m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW, &PrinterWebView::OnNewWindow, this);
-    m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &PrinterWebView::OnScriptMessage, this, m_browser->GetId());
+    m_reset_on_show = WebView::NeedsRecreateOnShow();
+    m_url = real_url;
+    m_url_deferred = real_url;
+    wxGetApp().fltviews().add_printer_view(this, m_url, m_apikey);
 
     SetSizer(topsizer);
 
@@ -156,7 +173,8 @@ PrinterWebView::~PrinterWebView()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Start";
     SetEvtHandlerEnabled(false);
-    SSWCP::on_webview_delete(m_browser);
+    if (m_browser != nullptr)
+        SSWCP::on_webview_delete(m_browser);
 
     wxGetApp().fltviews().remove_printer_view(this);
 
@@ -172,26 +190,94 @@ PrinterWebView::~PrinterWebView()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " End";
 }
 
-void PrinterWebView::load_url(wxString& url, wxString apikey)
+void PrinterWebView::create_browser()
 {
+    m_browser = WebView::CreateWebView(this, wxEmptyString);
+    if (m_browser == nullptr) {
+        wxLogError("Could not initialize the printer web view");
+        return;
+    }
+    add_page_strings(m_browser);
+
+#ifdef __linux__
+    inject_vue_resize_workaround(m_browser);
+
+    auto cookiesPath = boost::filesystem::path(data_dir() + "/cache/cookies.db");
+    auto wv = static_cast<WebKitWebView*>(m_browser->GetNativeBackend());
+    auto wv_ctx = webkit_web_view_get_context(wv);
+    auto cookieManager = webkit_web_context_get_cookie_manager(wv_ctx);
+    webkit_cookie_manager_set_persistent_storage(cookieManager, cookiesPath.c_str(), WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+#endif
+
+    Bind(wxEVT_WEBVIEW_ERROR, &PrinterWebView::OnError, this, m_browser->GetId());
+    Bind(wxEVT_WEBVIEW_LOADED, &PrinterWebView::OnLoaded, this, m_browser->GetId());
+    m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW, &PrinterWebView::OnNewWindow, this);
+    m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &PrinterWebView::OnScriptMessage, this);
+    update_mode();
+}
+
+void PrinterWebView::reset_browser()
+{
+    SSWCP::on_webview_delete(m_browser);
+    m_browser->Destroy(); // also removes it from the sizer
+    create_browser();
     if (m_browser == nullptr)
         return;
-    m_apikey = apikey;
+    GetSizer()->Add(m_browser, wxSizerFlags().Expand().Proportion(1));
+    Layout();
 
-    // ORCA: pick a host specific handler (currently Elegoo only). Returns nullptr for every
-    // other host type, in which case the page is driven through SSWCP (Snapmaker flutter UI).
+    // OnLoaded may have cleared m_url_deferred already, so requeue the last url for Show().
+    m_apikey_sent  = false;
+    m_url_loaded   = false;
+    m_url_deferred = m_url;
+}
+
+// Same lookup as create_printer_webview_handler().
+static PrintHostType active_host_type()
+{
+    if (wxGetApp().preset_bundle == nullptr)
+        return htOctoPrint;
+    return wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
+}
+
+void PrinterWebView::load_url(wxString& url, wxString apikey)
+{
+//    this->Show();
+//    this->Raise();
+    const PrintHostType host_type = active_host_type();
+    // Selecting the tab requests the same page again; navigating would reload it and drop its state.
+    if (m_browser == nullptr || (m_url_loaded && url == m_url && apikey == m_apikey && host_type == m_host_type))
+        return;
+
+    m_url = url;
+    m_apikey = apikey;
+    m_host_type = host_type;
+    m_apikey_sent = false;
+    m_url_loaded = false;
     m_handler = create_printer_webview_handler(*this);
 
-    if (url.find("path=2") != std::string::npos) {
+    if (url.Contains("path=2")) {
         wxGetApp().fltviews().add_printer_view(this, url, apikey);
     } else {
         wxGetApp().fltviews().remove_printer_view(this);
     }
 
-    m_browser->Show();
-    m_browser->LoadURL(url);
 
-    UpdateState();
+    m_url_deferred = url;
+    if (IsShownOnScreen()) {
+        m_browser->LoadURL(url);
+        UpdateState();
+    }
+}
+
+bool PrinterWebView::Show(bool show)
+{
+    if (show && m_browser != nullptr && std::exchange(m_reset_on_show, false))
+        reset_browser();
+    const bool changed = wxPanel::Show(show);
+    if (show && m_browser != nullptr && !m_url_deferred.empty())
+        m_browser->LoadURL(m_url_deferred);
+    return changed;
 }
 
 void PrinterWebView::reload()
@@ -304,15 +390,17 @@ void PrinterWebView::SendAPIKey()
     // ORCA: RemoveAllUserScripts causes WebView to forget about our script message handler,
     // so re-add it here.
     m_browser->RemoveScriptMessageHandler("wx");
-    if (m_browser->AddScriptMessageHandler("wx"))
-        WebView::MarkScriptMessageHandlerAdded(m_browser);
-    else
+    // Mark before adding: on WKWebView the add yields in RunScript() after registering "wx",
+    // and CreateWebView()'s deferred add, if it runs in that yield, would register it again.
+    WebView::MarkScriptMessageHandlerAdded(m_browser);
+    if (!m_browser->AddScriptMessageHandler("wx"))
         wxLogError("Could not add script message handler");
 
 #ifdef __linux__
     // ORCA: re-inject the vue-resize/WebKitGTK workaround that RemoveAllUserScripts just cleared.
     inject_vue_resize_workaround(m_browser);
 #endif
+    add_page_strings(m_browser);
 
     m_browser->AddUserScript(script);
 #endif
@@ -353,11 +441,12 @@ void PrinterWebView::OnError(wxWebViewEvent &evt)
 
 void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
 {
-    evt.Skip();
-    if (evt.GetURL().IsEmpty())
+    // The web view's initial empty document (about:blank on WebKit) is not the requested page.
+    if (evt.GetURL().IsEmpty() || evt.GetURL() == "about:blank")
         return;
-    if (evt.GetURL() != m_browser->GetCurrentURL())
-        return;
+    //ORCA: url loaded successfully, safe to clear
+    m_url_deferred.clear();
+    m_url_loaded = true;
     SendAPIKey();
   
     if (m_handler != nullptr) {

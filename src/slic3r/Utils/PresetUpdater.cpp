@@ -1,18 +1,30 @@
 #include "PresetUpdater.hpp"
 
 #include <algorithm>
+#include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/filesystem/directory.hpp>
+#include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/fstream.hpp>
+#include <exception>
 #include <functional>
 #include <atomic>
+#include "libslic3r/Exception.hpp"
+#include <map>
+#include <ios>
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Config.hpp"
 #include <set>
 #include <string>
 #include <thread>
 #include <mutex>
 #include <unordered_map>
 #include <ostream>
+#include <regex>
 #include <utility>
 #include <stdexcept>
 #include <boost/format.hpp>
@@ -26,9 +38,10 @@
 
 #include <vector>
 #include <wx/app.h>
+#include <wx/event.h>
 #include <wx/msgdlg.h>
 
-#include "libslic3r/libslic3r.h"
+#include <nlohmann/json.hpp>
 #include "libslic3r/format.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Preset.hpp"
@@ -40,8 +53,6 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/UpdateDialogs.hpp"
-#include "slic3r/GUI/ConfigWizard.hpp"
-#include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "slic3r/GUI/NotificationManager.hpp"
@@ -50,17 +61,19 @@
 #include "slic3r/Utils/OtaUpdateRules.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Config/Version.hpp"
-#include "slic3r/Config/Snapshot.hpp"
 #include "slic3r/GUI/MarkdownTip.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/MsgDialog.hpp"
 
+using json = nlohmann::json;
+
+namespace Slic3r::GUI::Config { class Snapshot; }
+namespace Slic3r::GUI::Config { class SnapshotDB; }
+
 namespace fs = boost::filesystem;
 using Slic3r::GUI::Config::Index;
 using Slic3r::GUI::Config::Version;
-using Slic3r::GUI::Config::Snapshot;
-using Slic3r::GUI::Config::SnapshotDB;
 
 
 // FIXME: Incompat bundle resolution doesn't deal with inherited user presets
@@ -286,6 +299,24 @@ static bool reload_configs_update_gui();
 wxDEFINE_EVENT(EVT_REQUEST_SERVER_FAIL, wxCommandEvent);
 wxDEFINE_EVENT(EVT_NO_WEB_RESOURCE_UPDATE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_NO_PRESET_UPDATE, wxCommandEvent);
+// Orca: whether the bundle for `vendor_name` is meant for this user.
+// A vendor only appears in AppConfig::vendors() once one of its printer models
+// has been selected, so an unlisted vendor is not in use and its cache must not
+// prompt. The two Orca bundles are never selected that way but are always
+// needed. `explicitly_allowed` carries vendors the user has just confirmed in
+// check_new_vendors(); they are installed before any of their printers is
+// selected, so they cannot be enabled yet.
+static bool is_vendor_wanted(const AppConfig::VendorMap &enabled_vendors,
+                             const std::set<std::string> &explicitly_allowed,
+                             const std::string &vendor_name)
+{
+    return vendor_name == PresetBundle::ORCA_DEFAULT_BUNDLE
+        || vendor_name == PresetBundle::ORCA_FILAMENT_LIBRARY
+        || enabled_vendors.find(vendor_name) != enabled_vendors.end()
+        || explicitly_allowed.find(vendor_name) != explicitly_allowed.end();
+}
+
+
 wxDEFINE_EVENT(EVT_SLIC3R_VERSION_ONLINE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SLIC3R_EXPERIMENTAL_VERSION_ONLINE, wxCommandEvent);
 
@@ -363,7 +394,8 @@ struct PresetUpdater::priv
 	bool install_bundles_rsrc(const std::vector<std::string>& bundles, bool snapshot) const;
 	void check_installed_vendor_profiles() const;
     Updates get_printer_config_updates(bool update = false) const;
-	Updates get_config_updates(const Semver& old_slic3r_version) const;
+	Updates get_config_updates(const Semver& old_slic3r_version,
+	                           const std::set<std::string>& explicitly_allowed_vendors = {}) const;
 	bool perform_updates(Updates &&updates, bool snapshot = true) const;
 	void set_waiting_updates(Updates u);
 };
@@ -1917,7 +1949,8 @@ Updates PresetUpdater::priv::get_printer_config_updates(bool update) const
 // Version of slic3r that was running the last time and which was read out from PrusaSlicer.ini is provided
 // as a parameter.
 // Orca: OTA profile updates should be loacated in ota/profiles folder
-Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version) const
+Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version,
+                                               const std::set<std::string> &explicitly_allowed_vendors) const
 {
 	Updates updates;
 
@@ -1933,6 +1966,8 @@ Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version
         return boost::iends_with(name, ".stl") || boost::iends_with(name, ".png") || boost::iends_with(name, ".svg") ||
                boost::iends_with(name, ".jpeg") || boost::iends_with(name, ".jpg") || boost::iends_with(name, ".3mf");
     };
+
+	const auto &enabled_vendors = GUI::wxGetApp().app_config->vendors();
 
 	// Orca (PR #130): vendor changelogs are captured in memory during
 	// sync_vendor_config()/check_new_vendors(), not written beside the cache.
@@ -1960,6 +1995,11 @@ Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version
 			continue;
 
 		const std::string vendor_name = path.stem().string();
+		if (vendor_name != PresetBundle::SM_BUNDLE && !is_vendor_wanted(enabled_vendors, explicitly_allowed_vendors, vendor_name)) {
+			BOOST_LOG_TRIVIAL(info) << "[Orca Updater]:ignoring cached update for " << vendor_name
+			                        << ": the vendor is not enabled";
+			continue;
+		}
 		if (!seen_vendors.insert(vendor_name).second)
 			continue;
 		auto print_in_cache = (cache_profile_path / vendor_name / PRESET_PRINT_NAME);
@@ -2263,6 +2303,9 @@ void PresetUpdater::check_vendor_update(const std::string& vendor_id)
     return;
     if (!p->enabled_config_update) return;
     if (vendor_id.empty()) return;
+    // Stealth mode can be switched off mid-session, so it is checked before the vendor is marked
+    // as checked: the next printer change after that still queries the server.
+    if (GUI::wxGetApp().app_config->get_stealth_mode()) return;
 
     if (!p->checked_vendors.insert(vendor_id).second)
         return;
@@ -2423,8 +2466,10 @@ void PresetUpdater::priv::check_new_vendors(const std::set<std::string>& system_
                     vendor_list += candidate.vendor_id;
                 }
                 if (GUI::Plater* plater = GUI::wxGetApp().plater())
-                    plater->get_notification_manager()->push_notification(
-                        _u8L("Downloading new vendor profile(s): ") + vendor_list + _u8L("..."));
+                    plater->get_notification_manager()->push_notification(GUI::format(
+                        // TRN %1% is a comma-separated list of vendor names.
+                        _L_PLURAL("Downloading new vendor profile: %1%...", "Downloading new vendor profiles: %1%...", candidates.size()),
+                        vendor_list));
             }
 
             vendor_check_threads.emplace_back([this, candidates, callback]() {
@@ -2531,12 +2576,14 @@ void PresetUpdater::priv::check_new_vendors(const std::set<std::string>& system_
                     // into data_dir()/system.
                     GUI::wxGetApp().CallAfter([this, new_vendor_ids] {
                         AppConfig* app_config = GUI::wxGetApp().app_config;
-                        Updates    updates    = get_config_updates(app_config->orig_version());
 
                         // Only install the vendors just confirmed; leave any other unrelated
                         // pending cached update (from a background sync_vendor_config()) alone,
-                        // still gated behind its own notification/confirmation.
+                        // still gated behind its own notification/confirmation. The confirmed
+                        // ids are passed in because a new vendor is not enabled yet and would
+                        // otherwise be filtered out of the ordinary update scan.
                         std::set<std::string> confirmed(new_vendor_ids.begin(), new_vendor_ids.end());
+                        Updates    updates    = get_config_updates(app_config->orig_version(), confirmed);
                         Updates                filtered;
                         for (auto& update : updates.updates)
                             if (confirmed.count(update.vendor))
@@ -2573,8 +2620,10 @@ void PresetUpdater::priv::check_new_vendors(const std::set<std::string>& system_
                             vendor_list += vendor_id;
                         }
                         if (GUI::Plater* plater = GUI::wxGetApp().plater())
-                            plater->get_notification_manager()->push_notification(
-                                _u8L("Failed to download vendor profile(s): ") + vendor_list);
+                            plater->get_notification_manager()->push_notification(GUI::format(
+                                // TRN %1% is a comma-separated list of vendor names.
+                                _L_PLURAL("Failed to download vendor profile: %1%", "Failed to download vendor profiles: %1%", failed_vendor_ids.size()),
+                                vendor_list));
                     });
                 }
 

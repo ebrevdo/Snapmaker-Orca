@@ -1,5 +1,8 @@
 #include "WebPresetDialog.hpp"
 #include "ConfigWizard.hpp"
+#include "GUI.hpp"
+#include "Plater.hpp"
+#include "UnsavedChangesDialog.hpp"
 
 #include <string.h>
 #include "I18N.hpp"
@@ -45,7 +48,7 @@ namespace Slic3r { namespace GUI {
 extern json m_ProfileJson;
 extern std::mutex m_ProfileJson_mutex;
 
-extern void StringReplace(string& strBase, string strSrc, string strDes);
+extern void StringReplace(std::string& strBase, std::string strSrc, std::string strDes);
 
 static wxString update_custom_filaments()
 {
@@ -551,7 +554,7 @@ void WebPresetDialog::OnScriptMessage(wxWebViewEvent& evt)
                 GUI::wxGetApp().CallAfter([this] { GUI::wxGetApp().ShowDownNetPluginDlg(); });
 
             if (bLogin)
-                GUI::wxGetApp().CallAfter([this] { login(); });
+                GUI::wxGetApp().CallAfter([] { GUI::login(); });
         } else if (strCmd == "user_guide_cancel") {
             this->EndModal(wxID_CANCEL);
             this->Close();
@@ -896,7 +899,7 @@ bool WebPresetDialog::apply_config(AppConfig* app_config, PresetBundle* preset_b
     for (const auto& it : enabled_vendors) {
         if (it.second.size() > 0) {
             auto vendor_file = vendor_dir / (it.first + ".json");
-            if (!fs::exists(vendor_file)) {
+            if (!boost::filesystem::exists(vendor_file)) {
                 install_bundles.emplace_back(it.first);
             }
         }
@@ -908,7 +911,7 @@ bool WebPresetDialog::apply_config(AppConfig* app_config, PresetBundle* preset_b
             if (enabled_vendors.find(it.first) != enabled_vendors.end())
                 continue;
             auto vendor_file = vendor_dir / (it.first + ".json");
-            if (fs::exists(vendor_file)) {
+            if (boost::filesystem::exists(vendor_file)) {
                 remove_bundles.emplace_back(it.first);
             }
         }
@@ -1226,7 +1229,7 @@ int WebPresetDialog::LoadProfile()
         //} while (_findnext(handle, &findData) == 0); // ???????????
 
         // load BBL bundle from user data path
-        string                                targetPath = sm_bundle_path.make_preferred().string();
+        std::string                           targetPath = sm_bundle_path.make_preferred().string();
         boost::filesystem::path               myPath(targetPath);
         boost::filesystem::directory_iterator endIter;
         for (boost::filesystem::directory_iterator iter(myPath); iter != endIter; iter++) {

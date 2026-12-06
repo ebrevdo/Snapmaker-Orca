@@ -1,11 +1,17 @@
-#ifndef _
+#include <wx/string.h>
+#include <wx/translation.h>
+#include <wx/strconv.h>
+#include <string>
+#ifndef _L
+// Existing UI strings may be supplied at runtime, which wxWidgets 3.3's _ macro disallows.
+#undef _
 #define _(s)    	Slic3r::GUI::I18N::translate((s))
 #define _L(s)    	Slic3r::GUI::I18N::translate((s))
 #define _devL(s)	wxString((s))
 #define _omitL(s)   ("")
 #define _utf8(s)    Slic3r::GUI::I18N::translate_utf8((s))
 #define _u8L(s)     Slic3r::GUI::I18N::translate_utf8((s))
-#endif /* _ */
+#endif /* _L */
 
 #ifndef _L_CONTEXT
 #define _L_CONTEXT(s, ctx) 	 Slic3r::GUI::I18N::translate((s), (ctx))
@@ -15,7 +21,6 @@
 #ifndef L
 // !!! If you needed to translate some wxString,
 // !!! please use _L(string)
-// !!! _() - is a standard wxWidgets macro to translate
 // !!! L() is used only for marking localizable string 
 // !!! It will be used in "xgettext" to create a Locating Message Catalog.
 #define L(s) s

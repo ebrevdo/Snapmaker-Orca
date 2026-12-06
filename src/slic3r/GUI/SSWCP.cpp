@@ -1,5 +1,9 @@
 // Implementation of web communication protocol for Slicer Studio
 #include "SSWCP.hpp"
+#include "GUI.hpp"
+#include "MsgDialog.hpp"
+#include "PartPlate.hpp"
+#include "Plater.hpp"
 #include "libslic3r/SSWCPProtocol.hpp"
 #include "FilamentColorUtils.hpp"
 #include "GUI_App.hpp"
@@ -17,6 +21,7 @@
 #include <exception>
 #include <cstdlib>
 #include <iomanip>
+#include <memory>
 #include <regex>
 #include <thread>
 #include <string_view>
@@ -354,24 +359,24 @@ std::string base64_encode(const char* data, size_t len)
 std::string generate_zip_path(const std::string& oriname, const std::string& targetname)
 {
     // get name1 path
-    fs::path path1 = oriname;
+    boost::filesystem::path path1 = oriname;
 
     // such as "c:/xxx/xxx/xxx"
-    fs::path parent_dir = path1.parent_path();
+    boost::filesystem::path parent_dir = path1.parent_path();
 
     // "target.gcode" -> "target.gcode.zip"
-    fs::path new_filename = fs::path(targetname);
+    boost::filesystem::path new_filename = boost::filesystem::path(targetname);
     new_filename += ".zip"; 
 
     // get the complete path
-    fs::path zip_path = parent_dir / new_filename;
+    boost::filesystem::path zip_path = parent_dir / new_filename;
     return zip_path.string();
 }
 
 // check if reading file content
 bool read_existing_zip(const std::string& zip_path, std::vector<char>& out_data)
 {
-    if (!fs::exists(zip_path)) {
+    if (!boost::filesystem::exists(zip_path)) {
         return false;
     }
     std::ifstream file(zip_path, std::ios::binary);
@@ -1943,7 +1948,7 @@ void SSWCP_MachineFind_Instance::sw_StartMachineFind()
             {"eventName", "device_discovery_start"},
             {"source", "cpp"});
 
-        std::vector<string> protocols;
+        std::vector<std::string> protocols;
 
         float last_time = -1;
         if (m_param_data.count("last_time") && m_param_data["last_time"].is_number()) {
@@ -6899,7 +6904,7 @@ void SSWCP_MqttAgent_Instance::mqtt_msg_cb(const std::string& topic, const std::
                     if (SSWCP_MqttAgent_Instance::m_subscribe_instance_map.count(item.first)) {
                         auto& instance                = SSWCP_MqttAgent_Instance::m_subscribe_instance_map[item.first];
                         if (auto self = instance.lock()) {
-                            auto mqtt_self            = dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(self);
+                            auto mqtt_self            = std::dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(self);
 
                             if (mqtt_self && (void*)(mqtt_self->get_current_engine().get()) == client) {
                                 self->m_res_data["topic"] = topic;
@@ -7400,7 +7405,7 @@ void SSWCP_MqttAgent_Instance::sw_mqtt_set_engine()
         // stop them all and mark each unfinished file as "Download Failed".
         cancel_all_active_timelapse();
 
-        std::shared_ptr<Moonraker_Mqtt> host = dynamic_pointer_cast<Moonraker_Mqtt>(tmp_host);
+        std::shared_ptr<Moonraker_Mqtt> host = std::dynamic_pointer_cast<Moonraker_Mqtt>(tmp_host);
         if (host) {
             auto engine = get_current_engine();
 
@@ -7734,7 +7739,7 @@ void SSWCP_MqttAgent_Instance::sw_mqtt_set_engine()
                                         }
                                     }
 
-                                    auto mqtt_self = dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(self);
+                                    auto mqtt_self = std::dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(self);
                                     mqtt_self->clean_current_engine();
                                     self->send_to_js();
                                     self->finish_job();

@@ -1,9 +1,18 @@
 #include <catch2/catch_all.hpp>
 
 #include <boost/nowide/fstream.hpp>
+#include <string>
+#include <ios>
 
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "admesh/stl.h"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/STEP.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "test_utils.hpp"
 
 using namespace Slic3r;
@@ -51,6 +60,85 @@ TEST_CASE("Part names with multi-byte UTF-8 survive import", "[Step]")
     CHECK(object->volumes[0]->name == "pi\xC3\xA8" "ce");
     CHECK(object->volumes[1]->name == "Geh\xC3\xA4use");
     CHECK(object->volumes[2]->name == "bracket");
+}
+
+TEST_CASE("A security classification assignment does not crash import", "[Step]")
+{
+    const std::string path = std::string(TEST_DATA_DIR) + PATH_SEPARATOR "security_classification.step";
+
+    Model model;
+    bool  cancel = false;
+    Step  step(path);
+
+    REQUIRE(step.load() == Step::Step_Status::LOAD_SUCCESS);
+    REQUIRE(step.mesh(&model, cancel, false) == Step::Step_Status::MESH_SUCCESS);
+
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 1);
+    CHECK(model.objects.front()->volumes.front()->mesh().facets_count() == 4); // a tetrahedron
+}
+
+// The fixture is a truncated cone whose seam pcurves have the direction (2.1e-16, -1).
+TEST_CASE("A cone with a slightly tilted seam imports as a closed mesh", "[Step]")
+{
+    const std::string path = std::string(TEST_DATA_DIR) + PATH_SEPARATOR "cone_tilted_seam_pcurve.step";
+
+    Model model;
+    bool  cancel = false;
+    Step  step(path);
+
+    REQUIRE(step.load() == Step::Step_Status::LOAD_SUCCESS);
+    REQUIRE(step.mesh(&model, cancel, false) == Step::Step_Status::MESH_SUCCESS);
+
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 1);
+    CHECK(its_num_open_edges(model.objects.front()->volumes.front()->mesh().its) == 0);
+}
+
+// The fixture is one band of a tilted chimney exported from Fusion: a full turn of a cone of 313.77 mm²,
+// whose B-spline boundary pcurves end up to 3e-5 past the seam. Meshed wrongly, it becomes a flat disc of
+// about 220 mm² over its top circle.
+TEST_CASE("A cone band whose boundary ends past the seam meshes its whole surface", "[Step]")
+{
+    const std::string path = std::string(TEST_DATA_DIR) + PATH_SEPARATOR "cone_band_seam_overshoot.step";
+
+    Model model;
+    bool  cancel = false;
+    Step  step(path);
+
+    REQUIRE(step.load() == Step::Step_Status::LOAD_SUCCESS);
+    REQUIRE(step.mesh(&model, cancel, false) == Step::Step_Status::MESH_SUCCESS);
+
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 1);
+    const indexed_triangle_set &its  = model.objects.front()->volumes.front()->mesh().its;
+    double                      area = 0.;
+    for (const stl_triangle_vertex_indices &face : its.indices)
+        area += 0.5 * (its.vertices[face[1]] - its.vertices[face[0]])
+                          .cast<double>()
+                          .cross((its.vertices[face[2]] - its.vertices[face[0]]).cast<double>())
+                          .norm();
+    CHECK_THAT(area, Catch::Matchers::WithinRel(313.77, 0.01));
+}
+
+// The fixture holds two trimmed planes in a geometric set and no shells or solids, as some CAD exporters write
+// surface models, so OCCT reads it as a compound of loose faces.
+TEST_CASE("A surface model imports whether or not compounds are split", "[Step]")
+{
+    const std::string path  = std::string(TEST_DATA_DIR) + PATH_SEPARATOR "surface_model_geometric_set.step";
+    const bool        split = GENERATE(false, true);
+    CAPTURE(split);
+
+    Model model;
+    bool  cancel = false;
+    Step  step(path);
+
+    REQUIRE(step.load() == Step::Step_Status::LOAD_SUCCESS);
+    REQUIRE(step.mesh(&model, cancel, split) == Step::Step_Status::MESH_SUCCESS);
+
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 1);
+    CHECK(model.objects.front()->volumes.front()->mesh().facets_count() > 0);
 }
 
 TEST_CASE("isUtf8 recognises two, three and four byte sequences", "[Step]")

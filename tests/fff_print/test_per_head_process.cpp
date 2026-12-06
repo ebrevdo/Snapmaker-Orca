@@ -2081,11 +2081,11 @@ TEST_CASE("A line width too wide for one tool head is refused naming that head, 
 
 TEST_CASE("The bridge width and the Locked Zag widths are refused at the tool head whose nozzle they do not fit", "[PerHeadProcess][PerHeadWidth][Profiles][validate_head]")
 {
-    // (c) The default bridge width of 100 % equals the 0.2 mm layer height at the 0.2 mm head.
+    // (c) A 75% bridge width is below the 0.2 mm layer height at the 0.2 mm head.
     {
         const std::unique_ptr<OwnerPlateSlice> slice = owner_plate_slice(
             [](PresetBundle &bundle) {
-                bundle.prints.get_edited_preset().config.set_key_value("bridge_line_width", new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(100., true)});
+                bundle.prints.get_edited_preset().config.set_key_value("bridge_line_width", new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(75., true)});
             },
             nullptr, /*slice_plate=*/false);
         const StringObjectException err = slice->print.validate();

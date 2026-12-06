@@ -1,23 +1,52 @@
 #include "PresetComboBoxes.hpp"
 #include "libslic3r/FilamentFlowColumns.hpp"
 
+#include <climits>
+#include <boost/log/trivial.hpp>
+#include <cassert>
+#include <boost/algorithm/string/replace.hpp>
+#include <cmath>
+#include <boost/algorithm/string/predicate.hpp>
+#include <cctype>
 #include <cstddef>
 #include <cctype>
 #include <algorithm>
 #include <unordered_map>
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Config.hpp"
+#include <map>
+#include <iterator>
+#include <deque>
+#include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
+#include "slic3r/GUI/Widgets/DropDown.hpp"
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
+#include "slic3r/GUI/EncodedFilament.hpp"
+#include <unordered_set>
+#include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/CalibrationWizardPage.hpp"
 #include <vector>
 #include <string>
+#include <sstream>
+#include <optional>
 #include <set>
 #include <utility>
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 
+#include <wx/gdicmn.h>
+#include <wx/colour.h>
+#include <wx/colordlg.h>
+#include <wx/event.h>
+#include <wx/image.h>
+#include <wx/anybutton.h>
+#include <wx/app.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
+#include <wx/string.h>
 #include <wx/textctrl.h>
 #include <wx/button.h>
 #include <wx/statbox.h>
-#include <wx/colordlg.h>
 #include <wx/wupdlock.h>
 #include <wx/menu.h>
 #include <wx/odcombo.h>
@@ -44,17 +73,20 @@
 #include "format.hpp"
 #include "Tab.hpp"
 #include "ConfigWizard.hpp"
-#include "../Utils/ASCIIFolding.hpp"
-#include "../Utils/UndoRedo.hpp"
+#include "ConfigWizardTypes.hpp"
 #include "../Utils/ColorSpaceConvert.hpp"
+#include "../Utils/UndoRedo.hpp"
 #include "BitmapCache.hpp"
 #include "SavePresetDialog.hpp"
 #include "MsgDialog.hpp"
 #include "ParamsDialog.hpp"
 #include "FilamentPickerDialog.hpp"
+#include "ColorPickerDialog.hpp"
 #include "wxExtensions.hpp"
 
 #include "DeviceCore/DevManager.h"
+#include "slic3r/GUI/Widgets/Label.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
 
 // A workaround for a set of issues related to text fitting into gtk widgets:
 #if defined(__WXGTK20__) || defined(__WXGTK3__)
@@ -63,10 +95,26 @@
     #include <gtk/gtk.h>
 #endif
 
-using Slic3r::GUI::format_wxstr;
-
 namespace Slic3r {
 namespace GUI {
+
+static FilamentColorPickerValue filament_color_picker_value(const DynamicPrintConfig& config, std::size_t index)
+{
+    FilamentColorPickerValue value;
+    if (const auto* primary = config.opt<ConfigOptionStrings>("filament_colour"); primary && index < primary->values.size())
+        value.primary = primary->values[index];
+    if (const auto* multi = config.opt<ConfigOptionStrings>("filament_multi_colour"); multi && index < multi->values.size()) {
+        std::istringstream stream(multi->values[index]);
+        for (std::string color; stream >> color;)
+            value.colors.push_back(std::move(color));
+    }
+    if (value.colors.empty() && !value.primary.empty())
+        value.colors.push_back(value.primary);
+    if (const auto* types = config.opt<ConfigOptionStrings>("filament_colour_type"); types && index < types->values.size())
+        value.gradient = value.colors.size() > 1 && types->values[index] == "0";
+    return value;
+}
+
 
 #define BORDER_W 10
 
@@ -1193,12 +1241,18 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
             EncodedFilamentColor fila_color = get_cur_color_info();
 
             // Show filament picker dialog
-            FilamentPickerDialog dialog(this, fila_id, fila_color, fila_type);
+            FilamentPickerDialog dialog(this, fila_id, fila_color, fila_type,
+                filament_color_picker_value(m_preset_bundle->project_config, m_filament_idx));
 
             if (!dialog.IsDataLoaded()) {
                 // If FilamentPicker fails, fallback to default color picker
                 show_default_color_picker();
-            } else if (dialog.ShowModal() == wxID_OK) {
+            } else if (dialog.ShowModal() == wxID_OK && dialog.HasSelectionChanged()) {
+                if (const auto& custom = dialog.GetCustomColorSelection()) {
+                    const auto result = filament_color_picker_result(*custom);
+                    sync_colour_config(result.colors, result.gradient);
+                    return;
+                }
                 // Get selected filament color data
                 EncodedFilamentColor fila_color = dialog.GetSelectedFilamentColor();
 
@@ -1259,9 +1313,9 @@ PlaterPresetComboBox::~PlaterPresetComboBox()
         clr_picker->Destroy();
 }
 
-static void run_wizard(ConfigWizard::StartPage sp)
+static void run_wizard(StartPage sp)
 {
-    wxGetApp().run_wizard(ConfigWizard::RR_USER, sp);
+    wxGetApp().run_wizard(RunReason::RR_USER, sp);
 }
 
 void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
@@ -1281,11 +1335,11 @@ void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
         //if (marker == LABEL_ITEM_WIZARD_PRINTERS)
         //    show_add_menu();
         //else {
-            ConfigWizard::StartPage sp = ConfigWizard::SP_WELCOME;
+            StartPage sp = StartPage::SP_WELCOME;
             switch (marker) {
-            case LABEL_ITEM_WIZARD_PRINTERS: sp = ConfigWizard::SP_PRINTERS; break;
-            case LABEL_ITEM_WIZARD_FILAMENTS: sp = ConfigWizard::SP_FILAMENTS; break;
-            case LABEL_ITEM_WIZARD_MATERIALS: sp = ConfigWizard::SP_MATERIALS; break;
+            case LABEL_ITEM_WIZARD_PRINTERS: sp = StartPage::SP_PRINTERS; break;
+            case LABEL_ITEM_WIZARD_FILAMENTS: sp = StartPage::SP_FILAMENTS; break;
+            case LABEL_ITEM_WIZARD_MATERIALS: sp = StartPage::SP_MATERIALS; break;
             default: break;
             }
             wxTheApp->CallAfter([sp]() { run_wizard(sp); });
@@ -1319,34 +1373,23 @@ bool PlaterPresetComboBox::switch_to_tab()
     if (!tab)
         return false;
 
-    const Preset* selected_filament_preset = nullptr;
-    if (m_type == Preset::TYPE_FILAMENT)
-    {
-        const std::string& selected_preset = GetString(GetSelection()).ToUTF8().data();
-        if (!boost::algorithm::starts_with(selected_preset, Preset::suffix_modified()))
-        {
-            std::string preset_name = wxGetApp().preset_bundle->filaments.get_preset_name_by_alias(selected_preset);
-            // Snapmaker Orca: the displayed alias is shared by the versions of a material for the
-            // nozzle sizes, and the lookup above returns the one of the printer preset. The editor
-            // opens the preset the slot holds.
-            if (NozzleFilament::State slot_state; this->filament_slot_state(slot_state))
-                preset_name = m_preset_bundle->filament_presets[m_filament_idx];
-            if (wxGetApp().get_tab(m_type)->select_preset(preset_name))
-                wxGetApp().get_tab(m_type)->get_combo_box()->set_filament_idx(m_filament_idx);
-            else {
-                return false;
-            }
-            // Snapmaker Orca: the Standard / High Flow column of the tool head that prints the
-            // slot, so that a High Flow tool head opens its material on its High Flow values.
-            if (m_filament_idx >= 0) {
-                const auto *volume_types = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-                size_t      head         = NozzleFilament::head_state(*m_preset_bundle).head_of(size_t(m_filament_idx));
-                if (head == NozzleFilament::no_head)
-                    head = size_t(m_filament_idx);
-                if (volume_types != nullptr && head < volume_types->values.size())
-                    tab->select_flow_column(NozzleVolumeType(volume_types->values[head]));
-            }
-        }
+    if (m_type == Preset::TYPE_FILAMENT) {
+        if (m_filament_idx < 0 || size_t(m_filament_idx) >= m_preset_bundle->filament_presets.size())
+            return false;
+
+        // Open the slot's exact preset, including its nozzle size variant.
+        const std::string& slot_preset_name = m_preset_bundle->filament_presets[m_filament_idx];
+        if (slot_preset_name != m_preset_bundle->filaments.get_selected_preset_name() && !tab->select_preset(slot_preset_name))
+            return false;
+        tab->get_combo_box()->set_filament_idx(m_filament_idx);
+
+        // Open the Standard or High Flow column used by this slot's tool head.
+        const auto* volume_types = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        size_t head = NozzleFilament::head_state(*m_preset_bundle).head_of(size_t(m_filament_idx));
+        if (head == NozzleFilament::no_head)
+            head = size_t(m_filament_idx);
+        if (volume_types != nullptr && head < volume_types->values.size())
+            tab->select_flow_column(NozzleVolumeType(volume_types->values[head]));
     }
 
     /*
@@ -1446,32 +1489,38 @@ void PlaterPresetComboBox::SelectLegacyFilamentColor()
     if (!current_color.IsOk())
         current_color = wxColour(0, 0, 0);
 
-    m_clrData.SetColour(current_color);
-    m_clrData.SetChooseFull(true);
-    m_clrData.SetChooseAlpha(false);
+    wxColourData color_data;
+    color_data.SetColour(current_color);
+    color_data.SetChooseFull(true);
+    color_data.SetChooseAlpha(false);
 
     std::vector<std::string> custom_colors;
     if (wxGetApp().app_config != nullptr)
         custom_colors = wxGetApp().app_config->get_custom_color_from_config();
 
-    const int custom_count = std::min(static_cast<int>(custom_colors.size()), CUSTOM_COLOR_COUNT);
-    for (int i = 0; i < custom_count; ++i)
-        m_clrData.SetCustomColour(i, string_to_wxColor(custom_colors[i]));
+    const int custom_count = std::min(static_cast<int>(custom_colors.size()), int(wxColourData::NUM_CUSTOM));
+    for (int i = 0; i < custom_count; ++i) {
+        const std::string& saved = custom_colors[i];
+        const wxColour color = saved.find(',') != std::string::npos ? string_to_wxColor(saved) : wxColour(wxString::FromUTF8(saved));
+        if (color.IsOk())
+            color_data.SetCustomColour(i, color);
+    }
 
-    wxColourDialog dialog(this, &m_clrData);
+    wxColourDialog dialog(this, &color_data);
     dialog.SetTitle(_L("Please choose the filament color"));
     if (dialog.ShowModal() != wxID_OK)
         return;
 
-    m_clrData = dialog.GetColourData();
-    if (custom_colors.size() != CUSTOM_COLOR_COUNT)
-        custom_colors.resize(CUSTOM_COLOR_COUNT);
-    for (int i = 0; i < CUSTOM_COLOR_COUNT; ++i)
-        custom_colors[i] = color_to_string(m_clrData.GetCustomColour(i));
+    color_data = dialog.GetColourData();
+    custom_colors.resize(wxColourData::NUM_CUSTOM);
+    for (int i = 0; i < wxColourData::NUM_CUSTOM; ++i) {
+        const wxColour color = color_data.GetCustomColour(i);
+        custom_colors[i] = color.IsOk() ? color_to_string(color) : std::string();
+    }
     if (wxGetApp().app_config != nullptr)
         wxGetApp().app_config->save_custom_color_to_config(custom_colors);
 
-    const std::string selected_color = m_clrData.GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+    const std::string selected_color = color_data.GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
     ApplyFilamentColor(FilamentColor::FromMultiColors("", FilamentColorMode::Segment, selected_color));
 }
 
@@ -1563,7 +1612,7 @@ void PlaterPresetComboBox::show_add_menu()
 
     append_menu_item(menu, wxID_ANY, _L("Add/Remove presets"), "",
         [](wxCommandEvent&) {
-            wxTheApp->CallAfter([]() { run_wizard(ConfigWizard::SP_PRINTERS); });
+            wxTheApp->CallAfter([]() { run_wizard(StartPage::SP_PRINTERS); });
         }, "menu_edit_preset", menu, []() { return true; }, wxGetApp().plater());
 
     wxGetApp().plater()->PopupMenu(menu);
@@ -1588,7 +1637,7 @@ void PlaterPresetComboBox::show_edit_menu()
 
     append_menu_item(menu, wxID_ANY, _L("Add/Remove presets"), "",
         [](wxCommandEvent&) {
-            wxTheApp->CallAfter([]() { run_wizard(ConfigWizard::SP_PRINTERS); });
+            wxTheApp->CallAfter([]() { run_wizard(StartPage::SP_PRINTERS); });
         }, "menu_edit_preset", menu, []() { return true; }, wxGetApp().plater());
 
     wxGetApp().plater()->PopupMenu(menu);
@@ -2082,10 +2131,9 @@ void PlaterPresetComboBox::update()
     add_presets(project_embedded_presets, selected_user_preset, L("Project-inside presets"), _L("Project") + " ");
     // ORCA add sorting support for vendor / type for user presets
     auto group_filament_presets    = wxGetApp().app_config->get("group_filament_presets");
-    auto group_filament_presets_by = group_filament_presets  == "0" ? (_L("Custom") + " ") // Append all to "Custom" sub menu
-                                   : group_filament_presets  == "2" ? "by_type"            // Create sub menus with filament type
-                                   : group_filament_presets  == "3" ? "by_vendor"          // Create sub menus with filament vendor
-                                   : "";                                                   // Use without sub menu
+    const wxString group_filament_presets_by = group_filament_presets == "0" ? _L("Custom") + " " :
+                                              group_filament_presets == "2" ? wxString("by_type") :
+                                              group_filament_presets == "3" ? wxString("by_vendor") : wxString();
     // ORCA: the by_type/by_vendor grouping is derived from filament-only attributes
     // (filament_type/filament_vendor), which are empty for printer and material presets.
     // Applying it to non-filament combos buckets every user preset under "Unspecified",
@@ -2491,19 +2539,12 @@ EncodedFilamentColor PlaterPresetComboBox::get_cur_color_info()
 
 void PlaterPresetComboBox::show_default_color_picker()
 {
-    DynamicPrintConfig* cfg = &wxGetApp().preset_bundle->project_config;
-    auto colors = static_cast<ConfigOptionStrings*>(cfg->option("filament_colour")->clone());
-    wxColour current_clr(colors->values[m_filament_idx]);
-    if (!current_clr.IsOk())
-        current_clr = wxColour(0, 0, 0); // Don't set alfa to transparence
-
-    m_clrData.SetColour(current_clr);
-
-    wxColourData data = show_sys_picker_dialog(this, m_clrData);
-    if (m_clrData.GetColour() != data.GetColour()) {
-        std::vector<std::string> color = {data.GetColour().GetAsString(wxC2S_HTML_SYNTAX).ToStdString()};
-        m_clrData.SetColour(data.GetColour());
-        sync_colour_config(color, false);
+    const auto value = filament_color_picker_value(wxGetApp().preset_bundle->project_config, m_filament_idx);
+    const auto initial = filament_color_picker_initial(value);
+    ColorPickerDialog dialog(this, initial, {true, true}, !filament_color_picker_selection(value), clr_picker);
+    if (dialog.ShowModal() == wxID_OK && filament_color_picker_changed(initial, dialog.selection())) {
+        const auto selected = filament_color_picker_result(*dialog.selection());
+        sync_colour_config(selected.colors, selected.gradient);
     }
 }
 
@@ -2565,14 +2606,14 @@ void TabPresetComboBox::OnSelect(wxCommandEvent &evt)
     if (marker >= LABEL_ITEM_DISABLED && marker < LABEL_ITEM_MAX) {
         this->SetSelection(m_last_selected);
         // BBS: Add/Remove filaments
-        ConfigWizard::StartPage sp = ConfigWizard::SP_WELCOME;
+        StartPage sp = StartPage::SP_WELCOME;
         switch (marker) {
-        case LABEL_ITEM_WIZARD_PRINTERS: sp = ConfigWizard::SP_PRINTERS; break;
-        case LABEL_ITEM_WIZARD_FILAMENTS: sp = ConfigWizard::SP_FILAMENTS; break;
-        case LABEL_ITEM_WIZARD_MATERIALS: sp = ConfigWizard::SP_MATERIALS; break;
+        case LABEL_ITEM_WIZARD_PRINTERS: sp = StartPage::SP_PRINTERS; break;
+        case LABEL_ITEM_WIZARD_FILAMENTS: sp = StartPage::SP_FILAMENTS; break;
+        case LABEL_ITEM_WIZARD_MATERIALS: sp = StartPage::SP_MATERIALS; break;
         default: break;
         }
-        if (sp != ConfigWizard::SP_WELCOME) {
+        if (sp != StartPage::SP_WELCOME) {
             wxTheApp->CallAfter([sp]() {
                 run_wizard(sp);
             });
@@ -3128,7 +3169,7 @@ void GUI::CalibrateFilamentComboBox::OnSelect(wxCommandEvent &evt)
     wxPostEvent(m_parent, e);
 }
 
-void PlaterPresetComboBox::sys_color_changed()
+void GUI::PlaterPresetComboBox::sys_color_changed()
 {
     PresetComboBox::sys_color_changed();
     if (clr_picker) {

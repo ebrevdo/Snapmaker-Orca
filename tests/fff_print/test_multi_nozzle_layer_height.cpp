@@ -1105,13 +1105,19 @@ SCENARIO("Fill collections dispatch to the filament their flow was computed for"
             CHECK(collection_extruder({erBridgeInfill})         == 0); // bottom filament 1
             CHECK(collection_extruder({erInternalBridgeInfill}) == 2); // internal solid filament 3
         }
-        THEN("gap fill with no sibling surface prints with the outer wall filament") {
+        THEN("wall gap fill selects the inner wall filament when an inner wall exists") {
             PrintRegionConfig gap_region_config = region_config;
             gap_region_config.outer_wall_filament_id.value = 2;
-            const PrintRegion gap_region(gap_region_config, gap_region_config.hash(), 0);
             ExtrusionEntityCollection eec;
             eec.entities.push_back(new ExtrusionPath(erGapFill));
-            CHECK(layer_tools.extruder(eec, gap_region) == 1); // 0 based outer wall filament 2
+
+            gap_region_config.wall_loops.value = 1;
+            const PrintRegion one_wall(gap_region_config, gap_region_config.hash(), 0);
+            CHECK(layer_tools.extruder(eec, one_wall) == 1);
+
+            gap_region_config.wall_loops.value = 2;
+            const PrintRegion two_walls(gap_region_config, gap_region_config.hash(), 0);
+            CHECK(layer_tools.extruder(eec, two_walls) == 0);
         }
     }
 }

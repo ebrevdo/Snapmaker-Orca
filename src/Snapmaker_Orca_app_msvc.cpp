@@ -33,6 +33,7 @@ extern "C"
 
 #include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/constants.hpp>
 #include <boost/asio/ip/host_name.hpp>
 #include <stdio.h>
 

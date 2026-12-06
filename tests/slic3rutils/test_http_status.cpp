@@ -72,10 +72,12 @@ struct Outcome
     std::string error;
 };
 
-Outcome fetch(const std::string& url)
+Outcome fetch(const std::string& url, bool conditional = false)
 {
     Outcome outcome;
     Http    http = Http::get(url);
+    if (conditional)
+        http.header("If-None-Match", "\"current\"");
     http.timeout_connect(5)
         .timeout_max(15)
         .on_complete([&outcome](std::string body, unsigned status) {
@@ -116,6 +118,16 @@ TEST_CASE("A final 304 calls on_error with the status", "[HttpStatus]")
     CHECK(outcome.error_status == 304u);
     // The transfer itself succeeded, so there is no curl error text.
     CHECK(outcome.error.empty());
+}
+
+TEST_CASE("A 304 with a request cache validator calls on_complete", "[HttpStatus]")
+{
+    CannedServer server("HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    const Outcome outcome = fetch(server.url(), true);
+
+    CHECK(outcome.completed == 1);
+    CHECK(outcome.failed == 0);
+    CHECK(outcome.complete_status == 304u);
 }
 
 TEST_CASE("A 302 without a Location header calls on_error with the status", "[HttpStatus]")

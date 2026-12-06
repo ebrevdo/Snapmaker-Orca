@@ -1,5 +1,5 @@
 if(${CMAKE_VERSION} VERSION_GREATER_EQUAL "4.0")
-    set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.10 CACHE STRING "" FORCE)
 endif()
 
 #
@@ -24,7 +24,7 @@ endif()
 # therefore, unfortunately, the installation cannot be copied/moved elsewhere without re-installing wxWidgets.
 #
 
-cmake_minimum_required(VERSION 3.2)
+cmake_minimum_required(VERSION 3.10)
 if (APPLE)
     # Default to macOS 12.0 (Monterey), the lowest target Xcode 27 accepts.
     # All deps must use the same deployment target as the main project.
@@ -235,7 +235,7 @@ if (NOT IS_CROSS_COMPILE OR NOT APPLE)
         ${_source_dir_arg}
         ${_gen}
         CMAKE_ARGS
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.10
             -DCMAKE_INSTALL_PREFIX:STRING=${DESTDIR}
             -DCMAKE_MODULE_PATH:STRING=${PROJECT_SOURCE_DIR}/../cmake/modules
             -DCMAKE_PREFIX_PATH:STRING=${DESTDIR}
@@ -290,7 +290,7 @@ else()
         ${_source_dir_arg}
         ${_gen}
         CMAKE_ARGS
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.10
             -DCMAKE_INSTALL_PREFIX:STRING=${DESTDIR}
             -DCMAKE_PREFIX_PATH:STRING=${DESTDIR}
             -DCMAKE_IGNORE_PREFIX_PATH:STRING=${CMAKE_IGNORE_PREFIX_PATH}
@@ -367,10 +367,8 @@ if(FLATPAK)
     # also, yes, this reduces CI by not needing to vendor certain deps
     find_package(ZLIB)
     find_package(PNG)
-    find_package(EXPAT)
     find_package(CURL)
     find_package(JPEG)
-    find_package(Freetype)
     find_package(OpenSSL 1.1...<3.2)
     find_package(CURL)
 endif()
@@ -386,10 +384,19 @@ if (NOT PNG_FOUND)
     set(PNG_PKG dep_PNG)
 endif ()
 set(EXPAT_PKG "")
-find_package(EXPAT)
-if (NOT EXPAT_FOUND)
+if (WIN32 OR APPLE)
+    # A system lookup here can resolve an old SDK libexpat without the
+    # entity-amplification guard, so always build the pinned copy.
     include(EXPAT/EXPAT.cmake)
     set(EXPAT_PKG dep_EXPAT)
+else ()
+    # Anything older than the pinned version is built by the EXPAT dep, so every
+    # platform links the same parser.
+    find_package(EXPAT 2.10.0)
+    if (NOT EXPAT_FOUND)
+        include(EXPAT/EXPAT.cmake)
+        set(EXPAT_PKG dep_EXPAT)
+    endif ()
 endif ()
 
 # The order of includes respects the dependencies between libraries
@@ -398,10 +405,8 @@ include(Boost/Boost.cmake)
 
 include(Cereal/Cereal.cmake)
 include(Qhull/Qhull.cmake)
-include(GLEW/GLEW.cmake)
 
 include(GLFW/GLFW.cmake)
-include(OpenCSG/OpenCSG.cmake)
 set(SLVS_PKG "")
 if (SLIC3R_CAD)
     include(SLVS/SLVS.cmake)
@@ -468,24 +473,18 @@ if (NOT FLATPAK)
     set(WXWIDGETS_PKG "dep_wxWidgets")
 endif()
 
-set(FREETYPE_PKG "")
-if(NOT FREETYPE_FOUND)
-    include(FREETYPE/FREETYPE.cmake)
-    set(FREETYPE_PKG "dep_FREETYPE")
-endif()
-
+# git apply anchors its paths to the worktree only when the dependency is built inside one.
 execute_process(
-    COMMAND ${GIT_EXECUTABLE} rev-parse --is-inside-work-tree
+    COMMAND ${GIT_EXECUTABLE} rev-parse --show-toplevel
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     RESULT_VARIABLE REV_PARSE_RESULT
-    OUTPUT_VARIABLE REV_PARSE_OUTPUT
+    OUTPUT_VARIABLE DEPENDENCY_GIT_ROOT
     OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
 )
-
-# Will output "true" and have a 0 return code if within a git repo
-if((REV_PARSE_RESULT EQUAL 0) AND (REV_PARSE_OUTPUT STREQUAL "true"))
+if (REV_PARSE_RESULT EQUAL 0)
     set(IN_GIT_REPO TRUE)
-    # Find relative path from root to source used for adjusting patch command
-    file(RELATIVE_PATH BINARY_DIR_REL  ${CMAKE_SOURCE_DIR}/.. ${CMAKE_BINARY_DIR})
+    file(RELATIVE_PATH BINARY_DIR_REL "${DEPENDENCY_GIT_ROOT}" "${CMAKE_BINARY_DIR}")
 endif ()
 
 include(OCCT/OCCT.cmake)
@@ -504,14 +503,12 @@ set(_dep_list
     dep_Draco
     dep_NLopt
     dep_OpenVDB
-    dep_OpenCSG
     ${SLVS_PKG}
     dep_OpenCV
     dep_Eigen
     dep_CGAL
     dep_GLFW
     dep_OCCT
-    ${FREETYPE_PKG}
     ${PNG_PKG}
     ${ZLIB_PKG}
     ${EXPAT_PKG}

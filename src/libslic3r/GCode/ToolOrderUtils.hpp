@@ -1,6 +1,7 @@
 #ifndef TOOL_ORDER_UTILS_HPP
 #define TOOL_ORDER_UTILS_HPP
 
+#include <utility>
 #include <vector>
 #include <optional>
 #include <functional>
@@ -12,6 +13,14 @@
 #include "../MultiNozzleUtils.hpp"
 
 namespace Slic3r {
+
+class PrintRegion;
+class PrintRegionConfig;
+class LayerTools;
+
+// Tool and filament used by gaps within the perimeter loops.
+unsigned int perimeter_gap_fill_filament_id(const PrintRegionConfig &config);
+unsigned int gap_fill_extruder_id(const LayerTools &tools, const PrintRegion &region);
 
 using FlushMatrix = std::vector<std::vector<float>>;
 

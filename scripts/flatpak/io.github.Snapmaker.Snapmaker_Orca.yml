@@ -65,22 +65,6 @@ modules:
         url: https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.22.8.tar.xz
         sha256: e305b9f07f52743ca481da0a4e0c76c35efd60adaf1b0694eb3bb021e2137e39
 
-  - name: glu
-    build-options:
-      # clang treats C++17 'register' as an error where GCC only warns
-      cxxflags: -Wno-register
-    config-opts:
-      - --disable-static
-    sources:
-      - type: archive
-        url: https://ftp.osuosl.org/pub/blfs/conglomeration/glu/glu-9.0.2.tar.xz
-        sha256: 6e7280ff585c6a1d9dfcdf2fca489251634b3377bfc33c29e4002466a38d02d4
-    cleanup:
-      - /include
-      - /lib/*.a
-      - /lib/*.la
-      - /lib/pkgconfig
-
   - name: kde-extra-cmake-modules
     buildsystem: cmake-ninja
     config-opts:
@@ -145,9 +129,11 @@ modules:
       # Use git instead of archive: wxWidgets 3.3 relies on multiple git
       # submodules (PCRE2, etc.) that are not included in GitHub tarballs.
       - type: git
-        url: https://github.com/SoftFever/Orca-deps-wxWidgets.git
-        tag: orca-3.3.2
-        commit: db1005db3dea2c37a46fb455a9a02e37aa360751
+        url: https://github.com/OrcaSlicer/Orca-deps-wxWidgets.git
+        # flatpak-builder requires a named branch's tip to be the pinned commit, so this names no
+        # branch and clones in full, which git needs to check out a commit that is not a tip.
+        commit: b44c39c100975a0ac0e46f937aa3f3eae5e18631
+        disable-shallow-clone: true
 
   - name: orca_deps
     buildsystem: simple
@@ -165,12 +151,15 @@ modules:
           -DDESTDIR=/app \
           -DFLATPAK=ON \
           -DCMAKE_INSTALL_PREFIX=/app \
+          -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+          -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
+          -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld \
           -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         cmake --build . -j"${FLATPAK_BUILDER_N_JOBS}"
         test -f /app/include/openvdb/version.h
         test -f /app/lib/libopenvdb.a -o -f /app/lib64/libopenvdb.a
         rm -rf /run/build/orca_deps/external-packages
-    
+        install -Dm755 ../../uv/uv /app/share/Snapmaker_Orca/tools/uv/uv
     cleanup:
       # Keep headers and static libs in /app for the Snapmaker_Orca module (SLIC3R_STATIC=ON).
       - "*.la"
@@ -357,23 +346,46 @@ modules:
         dest: external-packages/ZLIB
         sha256: c2856951bbf30e30861ace3765595d86ba13f2cf01279d901f6c62258c57f4ff
 
-      # libpng 1.6.35
+      # libpng 1.6.59
       - type: file
-        url: https://github.com/glennrp/libpng/archive/refs/tags/v1.6.35.zip
+        url: https://github.com/glennrp/libpng/archive/refs/tags/v1.6.59.zip
+        sha256: 6fd97a1e5e2ac55cec0a538a9800a351eb3844086736291844ebd12db72ba433
         dest: external-packages/PNG
-        sha256: 3d22d46c566b1761a0e15ea397589b3a5f36ac09b7c785382e6470156c04247f
 
-      # libjpeg-turbo 3.0.1
+      # libjpeg-turbo 3.2.0
       - type: file
-        url: https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.0.1.zip
+        url: https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.0.zip
+        sha256: 1b4c2cb6cba1ca5e53b9e85eeeab02154cab4b70894c96e97a9c747a26d19d63
         dest: external-packages/JPEG
-        sha256: d6d99e693366bc03897677650e8b2dfa76b5d6c54e2c9e70c03f0af821b0a52f
 
-      # Freetype 2.12.1
+      # Expat 2.10.0
+      # The entity-amplification guard is a security boundary: the release
+      # archive is pinned by hash and CMake verifies the same hash.
       - type: file
-        url: https://github.com/SoftFever/orca_deps/releases/download/freetype-2.12.1.tar.gz/freetype-2.12.1.tar.gz
-        dest: external-packages/FREETYPE
-        sha256: efe71fd4b8246f1b0b1b9bfca13cfff1c9ad85930340c27df469733bbb620938
+        url: https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.gz
+        sha256: 5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c
+        dest: external-packages/EXPAT
+
+      # ---------------------------------------------------------------
+      # uv 0.13.7, pinned per arch (only the matching one is fetched).
+      # Keep the version and hashes in sync with ORCA_UV_VERSION and
+      # ORCA_UV_SHA256_* in CMakeLists.txt. Installed by the build commands
+      # above; CMake uses that copy instead of downloading its own, because
+      # the build sandbox has no network.
+      # ---------------------------------------------------------------
+      - type: archive
+        url: https://github.com/astral-sh/uv/releases/download/0.13.7/uv-x86_64-unknown-linux-gnu.tar.gz
+        sha256: c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
+        only-arches:
+          - x86_64
+        dest: uv
+
+      - type: archive
+        url: https://github.com/astral-sh/uv/releases/download/0.13.7/uv-aarch64-unknown-linux-gnu.tar.gz
+        sha256: 71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc
+        only-arches:
+          - aarch64
+        dest: uv
 
   - name: Snapmaker_Orca
     buildsystem: simple

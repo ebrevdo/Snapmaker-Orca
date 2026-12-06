@@ -1,4 +1,5 @@
 #include "SyncFilamentColorDialog.hpp"
+#include "slic3r/GUI/GUI.hpp"
 
 #include <wx/stattext.h>
 #include <wx/checkbox.h>
