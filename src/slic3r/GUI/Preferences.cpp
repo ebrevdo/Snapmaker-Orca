@@ -3,6 +3,7 @@
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
+#include "Operations/PreferenceOps.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 #include "WebViewDialog.hpp"
 #include "Plater.hpp"
@@ -1944,6 +1945,46 @@ void PreferencesDialog::create_items()
     auto item_pop_up_filament_map_dialog = create_item_checkbox(_L("Pop up to select filament grouping mode"), _L("Pop up to select filament grouping mode"), 50, "pop_up_filament_map_dialog");
     g_sizer->Add(item_pop_up_filament_map_dialog);
 #endif
+
+    //// GENERAL > AI features
+    g_sizer->Add(create_item_title(_L("AI features")), 1, wxEXPAND);
+
+    const auto mcp_help = _L("Run a local server that AI agents connect to through the Model Context Protocol (MCP).");
+    auto* mcp_row       = create_item_label(_L("MCP server"), mcp_help);
+    auto* mcp_switch    = new ::CheckBox(m_parent);
+    mcp_switch->SetName("mcp_enabled");
+    mcp_switch->SetToolTip(mcp_help);
+    mcp_switch->SetValue(Ops::mcp_switch_shown());
+    mcp_switch->Bind(wxEVT_TOGGLEBUTTON, [this, mcp_switch](wxCommandEvent& event) {
+        const bool enabled = mcp_switch->GetValue();
+        app_config->set_bool("mcp_enabled", enabled);
+        app_config->save();
+        if (enabled)
+            wxGetApp().open_mcp_endpoint();
+        else
+            wxGetApp().close_mcp_endpoint();
+        event.Skip();
+    });
+    mcp_row->Add(mcp_switch, 0, wxALIGN_CENTER);
+    g_sizer->Add(mcp_row);
+
+    const auto port_help = _L("Local port of the MCP server.");
+    auto* port_row       = create_item_label(_L("Server port"), port_help);
+    auto* mcp_port = new SpinInput(m_parent, wxEmptyString, wxEmptyString, wxDefaultPosition, DESIGN_INPUT_SIZE, wxSP_ARROW_KEYS, 1024,
+                                   65535, Ops::mcp_port_shown());
+    mcp_port->SetName("mcp_port");
+    mcp_port->SetToolTip(port_help);
+    mcp_port->Bind(wxEVT_SPINCTRL, [this, mcp_port](wxCommandEvent& event) {
+        const int port = mcp_port->GetValue();
+        if (port != Ops::mcp_port_shown()) {
+            app_config->set("mcp_port", std::to_string(port));
+            app_config->save();
+            wxGetApp().restart_mcp_endpoint();
+        }
+        event.Skip();
+    });
+    port_row->Add(mcp_port, 0, wxALIGN_CENTER_VERTICAL);
+    g_sizer->Add(port_row);
 
     //// GENERAL > Plugins
     g_sizer->Add(create_item_title(_L("Plugins")), 1, wxEXPAND);

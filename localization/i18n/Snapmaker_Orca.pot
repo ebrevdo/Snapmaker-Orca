@@ -34429,3 +34429,20 @@ msgstr ""
 #, possible-boost-format
 msgid "%1%: changing the language restarts Snapmaker Orca."
 msgstr ""
+
+msgid "AI features"
+msgstr ""
+
+msgid "Local port of the MCP server."
+msgstr ""
+
+msgid "MCP server"
+msgstr ""
+
+msgid ""
+"Run a local server that AI agents connect to through the Model Context "
+"Protocol (MCP)."
+msgstr ""
+
+msgid "Server port"
+msgstr ""
